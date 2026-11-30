@@ -6,7 +6,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { hashPassword } from "@/lib/password";
 import { requireCeo } from "@/lib/session";
-import { customizableFeaturesFor, type Feature } from "@/lib/permissions";
+import { customizableFeaturesFor, defaultFeaturesFor, type Feature } from "@/lib/permissions";
 import { logAudit } from "@/lib/audit";
 import { clearLoginAttempts } from "@/lib/rateLimit";
 import type { Role } from "@/lib/constants";
@@ -41,20 +41,39 @@ export async function createAgent(formData: FormData) {
     throw new Error("A senha precisa ter pelo menos 6 caracteres.");
   }
 
+  if (!VALID_ROLES.includes(role as Role)) {
+    throw new Error("Perfil inválido.");
+  }
+
+  // Telas marcadas no cadastro. Igual ao padrão do perfil = "Padrão do perfil"
+  // (acompanha telas novas do perfil); diferente = lista personalizada.
+  let features: Feature[] | null = null;
+  if (role !== "CEO") {
+    const selected = customizableFeaturesFor(role as Role).filter((f) => formData.get(f) === "on") as Feature[];
+    if (selected.length === 0) {
+      throw new Error("Marque pelo menos uma tela pra esse usuário.");
+    }
+    const padrao = defaultFeaturesFor(role as Role);
+    const igualPadrao = selected.length === padrao.length && selected.every((f) => padrao.includes(f));
+    features = igualPadrao ? null : selected;
+  }
+
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) {
     throw new Error("Já existe um usuário com esse e-mail.");
   }
 
   const passwordHash = await hashPassword(password);
-  const created = await prisma.user.create({ data: { name, email, passwordHash, role, sector } });
+  const created = await prisma.user.create({
+    data: { name, email, passwordHash, role, sector, ...(features ? { featureOverrides: features } : {}) },
+  });
 
   await logAudit({
     actor: ceo,
     action: "user.create",
     targetId: created.id,
     targetLabel: created.email,
-    details: { name, role, sector },
+    details: { name, role, sector, telas: features ?? "padrão do perfil" },
   });
 
   revalidatePath("/admin/atendentes");

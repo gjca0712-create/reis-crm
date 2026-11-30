@@ -44,7 +44,7 @@ export async function requireFeature(feature: Feature): Promise<SessionPayload> 
   }
   const features = await getSessionFeatures(session);
   if (!canAccess(features, feature)) {
-    redirect(defaultRouteFor(features));
+    redirect(defaultRouteFor(features, session.role));
   }
   return session;
 }

@@ -3,12 +3,9 @@ import { prisma } from "@/lib/prisma";
 import { requireCeo } from "@/lib/session";
 import { formatDate } from "@/lib/format";
 import { ROLE_LABELS } from "@/lib/constants";
-import { SECTORS, sectorLabel } from "@/lib/whatsapp/sectors";
+import { sectorLabel } from "@/lib/whatsapp/sectors";
 import { Card } from "@/components/ui/Card";
-import { createAgent } from "./actions";
-
-const inputClass =
-  "w-full rounded-lg bg-page border border-border px-3 py-2.5 text-sm text-ink-primary placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-gold-400/50";
+import { NovoUsuarioForm } from "./NovoUsuarioForm";
 
 export default async function AtendentesPage() {
   await requireCeo();
@@ -71,49 +68,8 @@ export default async function AtendentesPage() {
         </div>
       </Card>
 
-      <Card title="Novo atendente">
-        <form action={createAgent} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <label className="block">
-            <span className="block text-sm text-ink-secondary mb-1.5">Nome completo *</span>
-            <input name="name" required className={inputClass} placeholder="Nome do atendente" />
-          </label>
-          <label className="block">
-            <span className="block text-sm text-ink-secondary mb-1.5">E-mail *</span>
-            <input name="email" type="email" required className={inputClass} placeholder="atendente@reismateriais.com.br" />
-          </label>
-          <label className="block">
-            <span className="block text-sm text-ink-secondary mb-1.5">Senha *</span>
-            <input name="password" type="password" required minLength={6} className={inputClass} placeholder="Mínimo 6 caracteres" />
-          </label>
-          <label className="block">
-            <span className="block text-sm text-ink-secondary mb-1.5">Perfil</span>
-            <select name="role" defaultValue="ATENDENTE" className={inputClass}>
-              <option value="ATENDENTE">Atendente</option>
-              <option value="VENDEDOR">Vendedor</option>
-              <option value="GERENTE">Gerente</option>
-              <option value="CEO">CEO</option>
-            </select>
-          </label>
-          <label className="block">
-            <span className="block text-sm text-ink-secondary mb-1.5">Setor (WhatsApp Suporte)</span>
-            <select name="sector" defaultValue={""} className={inputClass}>
-              <option value="">Sem setor (só a entrada geral)</option>
-              {SECTORS.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="sm:col-span-2 flex justify-end">
-            <button
-              type="submit"
-              className="rounded-lg bg-gold-400 text-page font-semibold px-5 py-2.5 text-sm hover:bg-gold-300 transition-colors"
-            >
-              Criar atendente
-            </button>
-          </div>
-        </form>
+      <Card title="Novo usuário">
+        <NovoUsuarioForm />
       </Card>
     </div>
   );

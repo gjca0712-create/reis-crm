@@ -158,8 +158,10 @@ const LANDING_ROUTES: [Feature, string][] = [
   ["atendentes", "/admin/atendentes"],
 ];
 
+// Atendente entra direto no WhatsApp Suporte (é onde ele trabalha), se tiver essa tela.
 // Sem nenhuma tela: volta pro login com aviso (antes voltava calado, e parecia
 // que o "Entrar" não tinha funcionado).
-export function defaultRouteFor(features: Feature[]): string {
+export function defaultRouteFor(features: Feature[], role?: Role): string {
+  if (role === "ATENDENTE" && features.includes("whatsapp_suporte")) return "/admin/whatsapp/suporte";
   return LANDING_ROUTES.find(([feature]) => features.includes(feature))?.[1] ?? "/admin/login?error=sem-acesso";
 }

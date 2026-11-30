@@ -33,13 +33,14 @@ function isSafeAdminPath(path: string): boolean {
   return (path === "/admin" || path.startsWith("/admin/") || path.startsWith("/admin?")) && !path.includes("\\");
 }
 
-function resolveNext(rawRequested: string, features: Feature[]): string {
-  const requested = isSafeAdminPath(rawRequested) ? rawRequested : "";
+function resolveNext(rawRequested: string, features: Feature[], role: Role): string {
+  // "/admin" puro (o link padrão do login) = a primeira tela da pessoa.
+  const requested = isSafeAdminPath(rawRequested) && rawRequested !== "/admin" ? rawRequested : "";
   const match = ROUTE_FEATURES.find(([prefix]) => requested === prefix || requested.startsWith(`${prefix}/`));
   if (match && !canAccess(features, match[1])) {
-    return defaultRouteFor(features);
+    return defaultRouteFor(features, role);
   }
-  return requested || defaultRouteFor(features);
+  return requested || defaultRouteFor(features, role);
 }
 
 export async function login(formData: FormData) {
@@ -97,7 +98,7 @@ export async function login(formData: FormData) {
     maxAge: 60 * 60 * 24 * 30,
   });
 
-  redirect(resolveNext(next, features));
+  redirect(resolveNext(next, features, role));
 }
 
 export async function logout() {
