@@ -8,6 +8,7 @@ import { hashPassword } from "@/lib/password";
 import { requireCeo } from "@/lib/session";
 import { customizableFeaturesFor, type Feature } from "@/lib/permissions";
 import { logAudit } from "@/lib/audit";
+import { clearLoginAttempts } from "@/lib/rateLimit";
 import type { Role } from "@/lib/constants";
 import { isSectorId } from "@/lib/whatsapp/sectors";
 
@@ -81,6 +82,10 @@ export async function updatePermissions(formData: FormData) {
   }
 
   const selected = customizableFeaturesFor(user.role as Role).filter((f) => formData.get(f) === "on") as Feature[];
+  // Sem nenhuma tela o usuário entra e cai de volta no login.
+  if (selected.length === 0) {
+    throw new Error("Marque pelo menos uma tela pra esse usuário.");
+  }
 
   await prisma.user.update({ where: { id: userId }, data: { featureOverrides: selected } });
 
@@ -188,6 +193,8 @@ export async function resetUserPassword(formData: FormData) {
 
   const passwordHash = await hashPassword(password);
   await prisma.user.update({ where: { id: userId }, data: { passwordHash } });
+  // Senha nova destrava o login na hora (sem esperar os 15 min da trava).
+  clearLoginAttempts(user.email);
 
   await logAudit({
     actor: ceo,

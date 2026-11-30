@@ -158,6 +158,8 @@ const LANDING_ROUTES: [Feature, string][] = [
   ["atendentes", "/admin/atendentes"],
 ];
 
+// Sem nenhuma tela: volta pro login com aviso (antes voltava calado, e parecia
+// que o "Entrar" não tinha funcionado).
 export function defaultRouteFor(features: Feature[]): string {
-  return LANDING_ROUTES.find(([feature]) => features.includes(feature))?.[1] ?? "/admin/login";
+  return LANDING_ROUTES.find(([feature]) => features.includes(feature))?.[1] ?? "/admin/login?error=sem-acesso";
 }

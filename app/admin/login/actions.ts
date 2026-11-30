@@ -44,7 +44,9 @@ function resolveNext(rawRequested: string, features: Feature[]): string {
 
 export async function login(formData: FormData) {
   const email = String(formData.get("email") || "").trim().toLowerCase();
-  const password = String(formData.get("password") || "");
+  // Sem espaço nas pontas, igual quando a senha é criada ou trocada em
+  // Atendentes (senha copiada do WhatsApp costuma vir com espaço no fim).
+  const password = String(formData.get("password") || "").trim();
   const next = String(formData.get("next") || "");
 
   // Trava por e-mail (não por IP) — mais simples e já barra o caso comum de

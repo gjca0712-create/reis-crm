@@ -1,5 +1,6 @@
 import Image from "next/image";
 import { login } from "./actions";
+import { SubmitButton } from "./SubmitButton";
 
 export default async function LoginPage({
   searchParams,
@@ -10,6 +11,7 @@ export default async function LoginPage({
   const next = params.next || "";
   const hasError = params.error === "1";
   const isLocked = params.error === "locked";
+  const noAccess = params.error === "sem-acesso";
   const retryMinutes = Math.ceil(Number(params.retry || 0) / 60);
 
   return (
@@ -34,6 +36,12 @@ export default async function LoginPage({
           {isLocked && (
             <div className="text-sm text-status-critical bg-status-critical/10 border border-status-critical/30 rounded-lg px-3 py-2">
               Muitas tentativas erradas. Tente de novo em {retryMinutes} min.
+            </div>
+          )}
+
+          {noAccess && (
+            <div className="text-sm text-status-warning bg-status-warning/10 border border-status-warning/30 rounded-lg px-3 py-2">
+              Seu usuário entrou, mas não tem nenhuma tela liberada no CRM. Peça ao CEO pra liberar em Atendentes.
             </div>
           )}
 
@@ -72,12 +80,7 @@ export default async function LoginPage({
             />
           </div>
 
-          <button
-            type="submit"
-            className="w-full rounded-lg bg-gold-400 text-page font-semibold py-2.5 hover:bg-gold-300 transition-colors"
-          >
-            Entrar
-          </button>
+          <SubmitButton />
         </form>
 
         <p className="text-center text-xs text-ink-muted mt-6">
