@@ -290,6 +290,67 @@ async function getBaileysVersion(): Promise<[number, number, number] | undefined
   }
 }
 
+// Mensagens que chegaram com a linha fora do ar: na volta, o WhatsApp entrega
+// em lotes de 100 e só manda o próximo lote quando o aparelho pede. O Baileys
+// 6.7.24 pede só o primeiro (offline_preview em Socket/socket.js). Com mais de
+// 100 esperando, a recuperação nunca termina e o WhatsApp segura TODAS as
+// mensagens seguintes, inclusive as novas, até a próxima conexão (que de novo
+// lê só 100). Aconteceu em 01/12/2026, depois de ~8 h fora do ar pelo 405: as
+// linhas "conectadas" e nada chegando no CRM. Mesmo conserto do PR
+// WhiskeySockets/Baileys#2926 (ainda não publicado): pede o próximo lote a cada
+// 100 itens atrasados recebidos e a cada 10 s, até o WhatsApp avisar o fim.
+const OFFLINE_BATCH = 100;
+const OFFLINE_RETRY_MS = 10_000;
+
+function watchOfflineCatchUp(line: WhatsAppLineId, sock: WASocket): void {
+  let started = false;
+  let done = false;
+  let sinceRequest = 0;
+  let received = 0;
+  let requests = 1; // o primeiro lote o próprio Baileys pede
+  let timer: ReturnType<typeof setInterval> | null = null;
+
+  const stop = () => {
+    done = true;
+    if (timer) clearInterval(timer);
+    timer = null;
+  };
+  const askNext = () => {
+    if (done) return;
+    if (!sock.ws.isOpen) return stop();
+    sinceRequest = 0;
+    requests += 1;
+    sock
+      .sendNode({ tag: "ib", attrs: {}, content: [{ tag: "offline_batch", attrs: { count: String(OFFLINE_BATCH) } }] })
+      .catch(() => {});
+  };
+
+  sock.ws.on("CB:ib,,offline_preview", (node: BinaryNode) => {
+    if (started) return;
+    started = true;
+    // Só as contagens (mensagens, recibos, avisos) — sem telefone nem conteúdo.
+    const preview = Array.isArray(node.content) ? node.content.find((c) => c.tag === "offline_preview") : undefined;
+    console.log(`[wa-atrasadas] (${line}) esperando na volta: ${JSON.stringify(preview?.attrs ?? {})}`);
+    timer = setInterval(askNext, OFFLINE_RETRY_MS);
+    timer.unref?.();
+  });
+  sock.ws.on("frame", (frame: BinaryNode | Uint8Array) => {
+    if (!started || done || frame instanceof Uint8Array || !frame.attrs?.offline) return;
+    received += 1;
+    sinceRequest += 1;
+    if (sinceRequest >= OFFLINE_BATCH) askNext();
+  });
+  sock.ws.on("CB:ib,,offline", () => {
+    if (!done && started) {
+      console.log(`[wa-atrasadas] (${line}) recuperação terminou: ${received} itens em ${requests} lote(s)`);
+    }
+    stop();
+  });
+  sock.ev.on("connection.update", ({ connection }) => {
+    if (connection === "close") stop();
+  });
+}
+
 // Quantas quedas seguidas antes de chegar a QR/conectado a gente tolera antes
 // de desistir e mostrar o motivo na tela (evita "Conectando..." infinito).
 const MAX_FAILURES_BEFORE_READY = 5;
@@ -419,6 +480,8 @@ export async function startWhatsAppConnection(line: WhatsAppLineId, opts?: { man
         console.warn(`[wa-reenvio] (${line}) pedido de reenvio recebido:`, JSON.stringify(node.attrs));
       }
     });
+
+    watchOfflineCatchUp(line, sock);
 
     sock.ev.on("creds.update", () => {
       if (r.socket === sock) void saveCreds();
