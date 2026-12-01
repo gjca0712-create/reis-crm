@@ -5,6 +5,7 @@ import makeWASocket, {
   DisconnectReason,
   downloadMediaMessage,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   getContentType,
   jidDecode,
   jidNormalizedUser,
@@ -258,20 +259,31 @@ function waLogLevel(value: string | undefined): string {
   return "warn";
 }
 
-// A versão do protocolo do WhatsApp Web muda com frequência; usar uma versão
-// desatualizada (o padrão embutido no pacote) é uma causa clássica de mensagem
-// "presa" no destinatário. Busca uma vez por processo e reaproveita — se a
-// busca falhar (rede instável), cai no padrão do pacote em vez de travar a conexão.
-// Timeout obrigatório: sem ele (o padrão do axios é esperar pra sempre), uma
-// busca que pendura deixava a linha presa em "Conectando..." sem botão nenhum.
-let cachedVersion: [number, number, number] | null = null;
+// A versão do protocolo do WhatsApp Web muda com frequência; versão
+// desatualizada faz o WhatsApp recusar a conexão (código 405, antes mesmo do QR)
+// ou deixar mensagem "presa" no destinatário.
+// 1º: a versão que o WhatsApp Web está usando agora (web.whatsapp.com). Em
+//     01/12/2026 o WhatsApp passou a recusar a versão publicada pelo Baileys
+//     (2.3000.1043857760) e as duas linhas caíram com 405.
+// 2º: a versão publicada pelo Baileys no GitHub.
+// 3º: o padrão do pacote (sem `version`).
+// Guarda por 6 h (o WhatsApp atualiza sem aviso) e esquece na hora quando o
+// WhatsApp responde 405. Timeout obrigatório: sem ele (o padrão do axios é
+// esperar pra sempre), uma busca que pendura deixava a linha presa em "Conectando...".
+const VERSION_TTL_MS = 6 * 60 * 60_000;
+let cachedVersion: { version: [number, number, number]; at: number } | null = null;
 async function getBaileysVersion(): Promise<[number, number, number] | undefined> {
-  if (cachedVersion) return cachedVersion;
+  if (cachedVersion && Date.now() - cachedVersion.at < VERSION_TTL_MS) return cachedVersion.version;
+  const web = await fetchLatestWaWebVersion({ timeout: 5000 }).catch(() => null);
+  if (web?.isLatest) {
+    cachedVersion = { version: web.version as [number, number, number], at: Date.now() };
+    return cachedVersion.version;
+  }
   try {
     const { version, isLatest } = await fetchLatestBaileysVersion({ timeout: 5000 });
     // Só guarda se veio mesmo da internet — o fallback do pacote não pode
-    // ficar fixo o processo inteiro, a próxima tentativa busca de novo.
-    if (isLatest) cachedVersion = version;
+    // ficar fixo, a próxima tentativa busca de novo.
+    if (isLatest) cachedVersion = { version, at: Date.now() };
     return version;
   } catch {
     return undefined;
@@ -460,6 +472,9 @@ export async function startWhatsAppConnection(line: WhatsAppLineId, opts?: { man
           void rm(authDir(line), { recursive: true, force: true }).catch(() => {});
           return;
         }
+
+        // 405 = WhatsApp recusou a versão: a próxima tentativa busca a versão de novo.
+        if (statusCode === 405) cachedVersion = null;
 
         if (!reachedReady) r.failuresBeforeReady += 1;
         if (r.failuresBeforeReady >= MAX_FAILURES_BEFORE_READY) {
