@@ -412,8 +412,17 @@ function SalesWithoutValueCard({ sales }: { sales: SaleWithoutValue[] }) {
 
 // Orçamento → venda: quantos orçamentos do período já viraram venda, quantos
 // estão em aberto (com retorno marcado na aba Retornos) e por que os outros
-// não fecharam.
-function QuoteFunnelCard({ quotes, scope }: { quotes: QuoteFunnel; scope: string }) {
+// não fecharam. Também na tela Vendas pelo WhatsApp.
+// compact: numa coluna estreita (ao lado do gráfico), os números em 2x2.
+export function QuoteFunnelCard({
+  quotes,
+  scope,
+  compact = false,
+}: {
+  quotes: QuoteFunnel;
+  scope: string;
+  compact?: boolean;
+}) {
   const hover = useHoverTip();
   const maxReason = Math.max(...quotes.lostReasons.map((r) => r.count), 1);
   const cell = (label: string, value: number, hint: React.ReactNode, color?: string) => (
@@ -441,7 +450,7 @@ function QuoteFunnelCard({ quotes, scope }: { quotes: QuoteFunnel; scope: string
         </p>
       ) : (
         <>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className={`grid grid-cols-2 gap-4 ${compact ? "" : "lg:grid-cols-4"}`}>
             {cell("Orçamentos feitos", quotes.made, money(quotes.madeValue))}
             {cell(
               "Viraram venda",
