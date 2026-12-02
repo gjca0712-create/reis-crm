@@ -11,9 +11,13 @@ import {
 
 // Relatório "Resultado dos atendimentos" (whatsapp/metricas): quantas vendas,
 // orçamentos e informações, no geral, por dia e por atendente, e quantos
-// orçamentos viraram venda. Conta os atendimentos ABERTOS no período
-// (Conversation.createdAt) — cada um entra uma vez só, com o resultado e a
-// situação do orçamento que tem hoje.
+// orçamentos viraram venda. Cada atendimento entra uma vez só, com o resultado
+// e a situação do orçamento que tem hoje, no dia em que:
+// - o resultado foi marcado (outcomeAt; orçamento que virou venda conta no dia
+//   da venda) — a venda marcada hoje numa conversa aberta ontem é de hoje;
+// - foi finalizado, quando ficou sem marcação (resolvedAt);
+// - abriu, quando ainda está em andamento (createdAt).
+// Conversa antiga sem essas datas usa a da abertura.
 
 export type AgentOutcomes = {
   id: string;
@@ -24,8 +28,19 @@ export type AgentOutcomes = {
   // Está com ele, ainda sem resultado (não conta como falta: pode marcar).
   inProgress: number;
   soldValue: number; // R$ das conversas marcadas Venda
+  // Vendas sem o valor (de antes do valor ser obrigatório): ficam fora do R$.
+  salesWithoutValue: number;
   quotes: number; // orçamentos feitos (inclui os que já viraram venda)
   quotesWon: number;
+};
+
+// Venda marcada sem valor, pra abrir a conversa e completar.
+export type SaleWithoutValue = {
+  id: string;
+  number: number;
+  customerName: string;
+  agentName: string | null;
+  day: string; // AAAA-MM-DD, fuso da loja
 };
 
 export type QuoteFunnel = {
@@ -51,6 +66,7 @@ export type OutcomeReport = {
   // Em aberto e sem resultado ainda (com alguém ou na espera).
   inProgress: number;
   quotes: QuoteFunnel;
+  salesWithoutValue: SaleWithoutValue[];
   // Um por dia do período, do mais antigo pro de hoje (AAAA-MM-DD, fuso da loja).
   days: { day: string; counts: OutcomeCounts }[];
   agents: AgentOutcomes[];
@@ -63,12 +79,25 @@ export async function loadOutcomeReport(
   now = new Date()
 ): Promise<OutcomeReport> {
   const { start, end } = range;
+  const inRange = end ? { gte: start, lt: end } : { gte: start };
   const conversations = await prisma.conversation.findMany({
-    where: { createdAt: end ? { gte: start, lt: end } : { gte: start } },
+    where: {
+      OR: [
+        { outcome: { not: null }, outcomeAt: inRange },
+        { outcome: { not: null }, outcomeAt: null, createdAt: inRange },
+        { outcome: null, status: "OPEN", createdAt: inRange },
+        { outcome: null, status: { not: "OPEN" }, resolvedAt: inRange },
+        { outcome: null, status: { not: "OPEN" }, resolvedAt: null, createdAt: inRange },
+      ],
+    },
     select: {
+      id: true,
+      number: true,
+      customer: { select: { name: true } },
       status: true,
       outcome: true,
       outcomeAgentId: true,
+      outcomeAt: true,
       outcomeValue: true,
       quoteStatus: true,
       quoteLostReason: true,
@@ -100,11 +129,20 @@ export async function loadOutcomeReport(
     lostReasons: [],
   };
   const lostBy = new Map<string, number>();
+  const missing: (Omit<SaleWithoutValue, "agentName"> & { agentId: string | null })[] = [];
   const byAgent = new Map<string, Omit<AgentOutcomes, "id" | "name">>();
   const agentRow = (id: string) => {
     let row = byAgent.get(id);
     if (!row) {
-      row = { counts: emptyOutcomeCounts(), unmarked: 0, inProgress: 0, soldValue: 0, quotes: 0, quotesWon: 0 };
+      row = {
+        counts: emptyOutcomeCounts(),
+        unmarked: 0,
+        inProgress: 0,
+        soldValue: 0,
+        salesWithoutValue: 0,
+        quotes: 0,
+        quotesWon: 0,
+      };
       byAgent.set(id, row);
     }
     return row;
@@ -115,12 +153,18 @@ export async function loadOutcomeReport(
     if (isConversationOutcome(c.outcome)) {
       total[c.outcome]++;
       if (c.outcome !== "INFORMACAO") value[c.outcome] += amount;
-      const day = days.get(storeDayKey(c.createdAt));
+      const dayKey = storeDayKey(c.outcomeAt ?? c.createdAt);
+      const day = days.get(dayKey);
       if (day) day[c.outcome]++;
+      const noValue = c.outcome === "VENDA" && c.outcomeValue === null;
+      if (noValue) {
+        missing.push({ id: c.id, number: c.number, customerName: c.customer.name, agentId: c.outcomeAgentId, day: dayKey });
+      }
       if (c.outcomeAgentId) {
         const row = agentRow(c.outcomeAgentId);
         row.counts[c.outcome]++;
         if (c.outcome === "VENDA") row.soldValue += amount;
+        if (noValue) row.salesWithoutValue++;
       }
     } else if (c.status === "OPEN") {
       inProgress++;
@@ -177,6 +221,12 @@ export async function loadOutcomeReport(
     unmarked,
     inProgress,
     quotes,
+    salesWithoutValue: missing
+      .map(({ agentId, ...sale }) => ({
+        ...sale,
+        agentName: (agentId && users.find((u) => u.id === agentId)?.name) || null,
+      }))
+      .sort((a, b) => b.day.localeCompare(a.day)),
     days: [...days].map(([day, counts]) => ({ day, counts })),
     agents,
   };

@@ -65,6 +65,7 @@ import {
   type SupportFilters,
 } from "@/lib/whatsapp/filters";
 import { transferConversationAs, transferToAgentAs } from "@/lib/whatsapp/transfer";
+import type { SectorId } from "@/lib/whatsapp/sectors";
 import { refreshSupport } from "@/lib/whatsapp/live";
 import { logAudit } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
@@ -427,6 +428,10 @@ export async function resolveConversation(conversationId: string) {
   // Resultado do atendimento é obrigatório pra finalizar (o botão já fica
   // travado na tela; aqui vale pra quem clicou numa tela desatualizada).
   if (!conversation.outcome) redirect(`/admin/whatsapp/suporte?c=${conversationId}&aviso=sem-resultado`);
+  // Venda marcada antes do valor ser obrigatório: pede o valor antes de finalizar.
+  if (conversation.outcome === "VENDA" && conversation.outcomeValue === null) {
+    redirect(`/admin/whatsapp/suporte?c=${conversationId}&aviso=venda-sem-valor`);
+  }
 
   const { sent, ref }: WaSendResult = SEND_RATING_PROMPT
     ? await sendWhatsAppMessage(toWhatsAppLineId(conversation.line), conversation.customer, RATING_PROMPT)
@@ -485,8 +490,9 @@ export async function resolveConversation(conversationId: string) {
 // que já está marcado desmarca (outcome null). Sem redirect: a tela só
 // atualiza (refreshSupport) e a resposta que estiver sendo digitada fica lá.
 // O crédito no relatório vai pro atendente da conversa — quem está com ela, ou
-// quem finalizou —, não pra quem clicou: o gerente corrigindo a marcação de um
-// atendimento antigo não "rouba" a venda. Conversa de ninguém: quem marcou.
+// quem finalizou; no Financeiro, quem mandou pra lá —, não pra quem clicou: o
+// gerente corrigindo a marcação de um atendimento antigo não "rouba" a venda.
+// Conversa de ninguém: quem marcou.
 
 type ActionResult = { error?: string };
 
@@ -555,33 +561,72 @@ function quoteFieldsFor(
   };
 }
 
+// Conversa que está no Financeiro: o resultado fica com quem mandou ela pra lá
+// (quem vendeu), não com quem do Financeiro está com ela — senão, quando o
+// atendente transferia antes de marcar, a venda dele ia pro nome do Financeiro.
+// null = não está no Financeiro (ou foi parar lá sem transferência).
+const FINANCE_SECTOR: SectorId = "financeiro";
+
+async function sellerBeforeFinance(conversationId: string, sector: string | null): Promise<string | null> {
+  if (sector !== FINANCE_SECTOR) return null;
+  const transfer = await prisma.conversationTransfer.findFirst({
+    where: {
+      conversationId,
+      toSector: FINANCE_SECTOR,
+      OR: [{ fromSector: null }, { fromSector: { not: FINANCE_SECTOR } }],
+    },
+    orderBy: { createdAt: "desc" },
+    select: { byUserId: true },
+  });
+  return transfer?.byUserId ?? null;
+}
+
 // Venda de um cliente fecha os orçamentos em aberto dele (dos últimos 60
 // dias) como "virou venda": o cliente que pediu orçamento e voltou depois pra
 // comprar, numa conversa nova.
 const QUOTE_MATCH_DAYS = 60;
 
-export async function setConversationOutcome(conversationId: string, outcome: string | null): Promise<ActionResult> {
+// Venda só com o valor (rawValue): sem ele a venda não entrava no "R$ vendido"
+// das Métricas — e quem marcava e transferia pro Financeiro não conseguia
+// mais pôr o valor depois.
+export async function setConversationOutcome(
+  conversationId: string,
+  outcome: string | null,
+  rawValue?: string
+): Promise<ActionResult> {
   const session = await requireFeature("whatsapp_suporte");
   if (outcome !== null && !isConversationOutcome(outcome)) return { error: "Opção inválida." };
+  let saleValue: number | null = null;
+  if (outcome === "VENDA") {
+    const parsed = parseMoney(rawValue ?? "");
+    if (parsed === undefined) return { error: "Valor inválido — ex.: 1.250,00" };
+    if (parsed === null) return { error: "Coloque o valor da venda." };
+    saleValue = parsed;
+  }
   const target = await loadOutcomeTarget(session, conversationId);
   if ("error" in target) return { error: target.error };
   const { conversation } = target;
   const now = new Date();
+  const creditId = outcome
+    ? ((await sellerBeforeFinance(conversationId, conversation.sector)) ??
+      conversation.assignedToId ??
+      conversation.resolvedById ??
+      session.userId)
+    : null;
 
   await prisma.$transaction([
     prisma.conversation.update({
       where: { id: conversationId },
       data: {
-        ...(outcome
+        ...(outcome && creditId
           ? {
               outcome,
-              outcomeAgent: {
-                connect: { id: conversation.assignedToId ?? conversation.resolvedById ?? session.userId },
-              },
+              outcomeAgent: { connect: { id: creditId } },
               outcomeAt: now,
             }
           : { outcome: null, outcomeAgent: { disconnect: true }, outcomeAt: null }),
         ...quoteFieldsFor(conversation, outcome, now),
+        ...(saleValue !== null ? { outcomeValue: saleValue } : {}),
       },
     }),
     ...(outcome === "VENDA"
@@ -661,6 +706,7 @@ export async function setOutcomeValue(conversationId: string, raw: string): Prom
   }
   const value = parseMoney(raw);
   if (value === undefined) return { error: "Valor inválido — ex.: 1.250,00" };
+  if (value === null && target.conversation.outcome === "VENDA") return { error: "A venda precisa de valor." };
 
   await prisma.conversation.update({ where: { id: conversationId }, data: { outcomeValue: value } });
   refreshSupport();
@@ -697,13 +743,22 @@ export async function snoozeQuote(conversationId: string, days: number): Promise
 }
 
 // Fecha o orçamento: "VENDIDO" (comprou — na loja, por telefone...: a conversa
-// passa a contar como Venda) ou "PERDIDO" (com o motivo).
+// passa a contar como Venda, com o valor da venda em rawValue — obrigatório,
+// igual a marcar Venda na conversa) ou "PERDIDO" (com o motivo).
 export async function closeQuote(
   conversationId: string,
   result: "VENDIDO" | "PERDIDO",
-  reason?: string
+  reason?: string,
+  rawValue?: string
 ): Promise<ActionResult> {
   const session = await requireFeature("whatsapp_suporte");
+  let saleValue = 0;
+  if (result === "VENDIDO") {
+    const parsed = parseMoney(rawValue ?? "");
+    if (parsed === undefined) return { error: "Valor inválido — ex.: 1.250,00" };
+    if (parsed === null) return { error: "Coloque o valor da venda." };
+    saleValue = parsed;
+  }
   const target = await loadQuote(session, conversationId);
   if ("error" in target) return { error: target.error };
   const now = new Date();
@@ -715,6 +770,7 @@ export async function closeQuote(
         ? {
             outcome: "VENDA",
             outcomeAt: now,
+            outcomeValue: saleValue,
             quoteStatus: "VENDIDO",
             quoteLostReason: null,
             quoteClosedAt: now,

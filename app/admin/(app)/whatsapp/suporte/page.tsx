@@ -87,6 +87,7 @@ const AVISOS: Record<string, string> = {
   "avaliacao-numero-invalido":
     "A conversa foi marcada como resolvida, mas o pedido de avaliação não foi enviado (o número de telefone salvo para esse contato é inválido).",
   "sem-resultado": "Marque o resultado do atendimento (Venda, Orçamento ou Informação) antes de finalizar a conversa.",
+  "venda-sem-valor": "Coloque o valor da venda (campo R$ embaixo do nome do cliente) antes de finalizar a conversa.",
   "ja-assumida": "Essa conversa já tinha sido assumida por outro atendente um instante antes.",
   "assumida-por-outro":
     "Essa conversa foi assumida por outro atendente — sua ação não foi aplicada (a resposta não foi enviada).",
@@ -589,7 +590,16 @@ export default async function WhatsappSuportePage({
                     />
                   )}
                   {active.status === "OPEN" &&
-                    (active.outcome ? (
+                    (active.outcome === "VENDA" && active.outcomeValue === null ? (
+                      // Venda marcada antes do valor ser obrigatório: pede o valor.
+                      <span
+                        className="inline-flex items-center gap-1.5 text-xs text-wa-muted cursor-not-allowed"
+                        title="Coloque o valor da venda para finalizar"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 opacity-50" /> Resolvido
+                        <span className="text-[11px]">· coloque o valor da venda abaixo</span>
+                      </span>
+                    ) : active.outcome ? (
                       <form action={resolveConversation.bind(null, active.id)}>
                         <button
                           type="submit"

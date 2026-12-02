@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { MessageCircle } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
-import { FOLLOW_UP_OPTIONS, QUOTE_LOST_REASONS, followUpLabel } from "@/lib/whatsapp/outcome";
+import { FOLLOW_UP_OPTIONS, QUOTE_LOST_REASONS, followUpLabel, moneyInput } from "@/lib/whatsapp/outcome";
 import { closeQuote, snoozeQuote } from "@/app/admin/(app)/whatsapp/suporte/actions";
 import { ContactAvatar } from "./ContactAvatar";
 
@@ -69,6 +69,9 @@ export function QuoteFollowUps({
 function FollowUpRow({ item, active }: { item: FollowUpItem; active: boolean }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  // "Vendeu": falta o valor da venda antes de fechar.
+  const [askingSale, setAskingSale] = useState(false);
+  const [saleMoney, setSaleMoney] = useState("");
   const when = followUpLabel(new Date(item.followUpAt));
 
   function run(task: () => Promise<{ error?: string }>) {
@@ -128,7 +131,12 @@ function FollowUpRow({ item, active }: { item: FollowUpItem; active: boolean }) 
           <button
             type="button"
             disabled={pending}
-            onClick={() => run(() => closeQuote(item.id, "VENDIDO"))}
+            onClick={() => {
+              setError(null);
+              setSaleMoney(moneyInput(item.value));
+              setAskingSale((v) => !v);
+            }}
+            aria-expanded={askingSale}
             className="rounded-full border border-wa-border px-2.5 py-1 text-xs font-medium text-wa-text hover:bg-wa-active disabled:opacity-50"
             title="O cliente comprou (pelo WhatsApp, na loja ou por telefone)"
           >
@@ -167,6 +175,44 @@ function FollowUpRow({ item, active }: { item: FollowUpItem; active: boolean }) 
             ))}
           </select>
         </div>
+        {askingSale && (
+          // Venda sempre com o valor (igual a marcar Venda na conversa); já vem
+          // com o valor do orçamento, pra conferir.
+          <form
+            className="flex flex-wrap items-center gap-1.5 pt-1 text-xs"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!saleMoney.trim()) {
+                setError("Coloque o valor da venda.");
+                return;
+              }
+              run(() => closeQuote(item.id, "VENDIDO", undefined, saleMoney));
+            }}
+          >
+            <span className="inline-flex items-center rounded-full border border-wa-border bg-wa-bg pl-2.5 focus-within:ring-1 focus-within:ring-wa-green">
+              <span className="text-wa-muted">R$</span>
+              <input
+                autoFocus
+                inputMode="decimal"
+                value={saleMoney}
+                onChange={(e) => setSaleMoney(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setAskingSale(false);
+                }}
+                placeholder="valor da venda"
+                aria-label="Valor da venda"
+                className="w-28 bg-transparent px-1.5 py-1 text-wa-text tabular-nums placeholder:text-wa-muted/60 focus:outline-none"
+              />
+            </span>
+            <button
+              type="submit"
+              disabled={pending}
+              className="rounded-full bg-wa-green px-2.5 py-1 font-medium text-wa-bg hover:brightness-110 disabled:opacity-60"
+            >
+              Confirmar venda
+            </button>
+          </form>
+        )}
         {error && <p className="text-xs text-status-critical">{error}</p>}
       </div>
     </div>

@@ -22,7 +22,9 @@ export type PickerQuote = {
 };
 
 // Resultado do atendimento, embaixo do cabeçalho da conversa: o atendente
-// marca Venda, Orçamento ou Informação (clicar de novo desmarca). Muda na hora
+// marca Venda, Orçamento ou Informação (clicar de novo desmarca, com
+// confirmação quando apaga venda ou orçamento). Venda pede o valor antes de
+// marcar: sem ele a venda não entra no "R$ vendido" das Métricas. Muda na hora
 // na tela (useOptimistic) e a action grava — sem recarregar nem tirar o foco
 // da caixa de resposta. Venda e Orçamento abrem uma segunda linha: o valor em
 // R$ e, no orçamento, quando retornar pro cliente (aba Retornos) ou que não
@@ -49,7 +51,8 @@ export function OutcomePicker({
   saveContact: (formData: FormData) => Promise<Result>;
   // Conversa em aberto: mostra o lembrete de marcar antes de finalizar.
   open: boolean;
-  action: (outcome: ConversationOutcome | null) => Promise<Result>;
+  // value: o valor digitado, obrigatório quando outcome = "VENDA".
+  action: (outcome: ConversationOutcome | null, value?: string) => Promise<Result>;
   setValue: (raw: string) => Promise<Result>;
   snooze: (days: number) => Promise<Result>;
   close: (result: "VENDIDO" | "PERDIDO", reason?: string) => Promise<Result>;
@@ -61,25 +64,65 @@ export function OutcomePicker({
   const [money, setMoney] = useState(moneyInput(amount));
   // Lembrete do cadastro já respondido nesta conversa (salvo ou "Agora não").
   const [signupDone, setSignupDone] = useState(false);
+  // Clicou em Venda: falta o valor antes de marcar.
+  const [askingSale, setAskingSale] = useState(false);
+  const [saleMoney, setSaleMoney] = useState("");
   // Valor novo vindo do servidor (outro atendente, ou o próprio depois de salvar).
   useEffect(() => setMoney(moneyInput(amount)), [amount]);
 
-  function run(task: () => Promise<Result>, optimistic?: () => void) {
+  function run(task: () => Promise<Result>, optimistic?: () => void, onSuccess?: () => void) {
     setError(null);
     startTransition(async () => {
       optimistic?.();
       const result = await task();
       if (result.error) setError(result.error);
+      else onSuccess?.();
     });
   }
 
   function pick(id: ConversationOutcome) {
-    const next = current === id ? null : id;
-    run(() => action(next), () => setCurrent(next));
+    setAskingSale(false);
+    if (current === id) {
+      // Desmarcar apaga junto o valor (e, no orçamento, o retorno agendado).
+      if (id === "VENDA" && !window.confirm("Desmarcar a venda? O valor da venda também será apagado.")) return;
+      if (id === "ORCAMENTO" && !window.confirm("Desmarcar o orçamento? O valor e o retorno agendado também serão apagados.")) {
+        return;
+      }
+      run(() => action(null), () => setCurrent(null));
+      return;
+    }
+    if (id === "VENDA") {
+      // Orçamento → Venda: já vem com o valor do orçamento, pra conferir.
+      setSaleMoney(moneyInput(amount));
+      setAskingSale(true);
+      setError(null);
+      return;
+    }
+    if (current === "VENDA" && !window.confirm(`Trocar a venda por ${id === "ORCAMENTO" ? "orçamento" : "informação"}?`)) {
+      return;
+    }
+    run(() => action(id), () => setCurrent(id));
+  }
+
+  function confirmSale() {
+    if (!saleMoney.trim()) {
+      setError("Coloque o valor da venda.");
+      return;
+    }
+    run(
+      () => action("VENDA", saleMoney),
+      () => setCurrent("VENDA"),
+      () => setAskingSale(false)
+    );
   }
 
   function saveMoney() {
     if (money.trim() === moneyInput(amount)) return;
+    if (current === "VENDA" && !money.trim()) {
+      setError("A venda precisa de valor.");
+      setMoney(moneyInput(amount));
+      return;
+    }
     run(() => setValue(money));
   }
 
@@ -123,12 +166,58 @@ export function OutcomePicker({
             </button>
           );
         })}
-        {!withValue && open && !current && !error && (
+        {!withValue && open && !current && !error && !askingSale && (
           <span className="hidden xl:inline text-wa-muted">· marque antes de finalizar</span>
         )}
       </div>
 
-      {withValue && (
+      {askingSale && (
+        <form
+          className="flex flex-wrap items-center gap-x-2 gap-y-1.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            confirmSale();
+          }}
+        >
+          <label className="inline-flex items-center gap-1.5 text-wa-text">
+            Valor da venda
+            <span className="inline-flex items-center rounded-full border border-wa-border bg-wa-bg pl-2.5 focus-within:ring-1 focus-within:ring-wa-green">
+              <span className="text-wa-muted">R$</span>
+              <input
+                autoFocus
+                inputMode="decimal"
+                value={saleMoney}
+                onChange={(e) => setSaleMoney(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setAskingSale(false);
+                }}
+                placeholder="0,00"
+                aria-label="Valor da venda"
+                className="w-24 bg-transparent px-1.5 py-1 text-wa-text tabular-nums placeholder:text-wa-muted/60 focus:outline-none"
+              />
+            </span>
+          </label>
+          <button
+            type="submit"
+            disabled={pending}
+            className="rounded-full bg-wa-green px-3 py-1 font-medium text-wa-bg hover:brightness-110 disabled:opacity-60"
+          >
+            Marcar venda
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAskingSale(false);
+              setError(null);
+            }}
+            className="text-wa-muted hover:text-wa-text"
+          >
+            Cancelar
+          </button>
+        </form>
+      )}
+
+      {withValue && !askingSale && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <label className="inline-flex items-center gap-1.5 text-wa-muted">
             Valor
@@ -145,7 +234,7 @@ export function OutcomePicker({
                     e.currentTarget.blur();
                   }
                 }}
-                placeholder="0,00"
+                placeholder={current === "VENDA" ? "obrigatório" : "0,00"}
                 aria-label={current === "VENDA" ? "Valor da venda" : "Valor do orçamento"}
                 className="w-24 bg-transparent px-1.5 py-1 text-wa-text tabular-nums placeholder:text-wa-muted/60 focus:outline-none"
               />

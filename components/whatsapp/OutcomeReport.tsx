@@ -1,11 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useRef, useState, type PointerEvent } from "react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { CHART_INK } from "@/lib/chart-colors";
 import { formatCurrency } from "@/lib/format";
 import { CONVERSATION_OUTCOMES, UNMARKED_COLOR, outcomeInfo, outcomeTotal } from "@/lib/whatsapp/outcome";
-import type { OutcomeReport as Report, QuoteFunnel } from "@/lib/whatsapp/outcome-report";
+import type { OutcomeReport as Report, QuoteFunnel, SaleWithoutValue } from "@/lib/whatsapp/outcome-report";
 
 // Relatório "Resultado dos atendimentos" da tela de Métricas: o geral da loja
 // (números, divisão e um gráfico por dia) e a comparação entre atendentes.
@@ -142,6 +143,11 @@ export function OutcomeReport({
               {o.id !== "INFORMACAO" && report.value[o.id] > 0 && (
                 <span className="text-ink-secondary"> · {formatCurrency(report.value[o.id])}</span>
               )}
+              {o.id === "VENDA" && report.salesWithoutValue.length > 0 && (
+                <span className="block text-status-warning">
+                  {report.salesWithoutValue.length} sem valor (fora do R$)
+                </span>
+              )}
             </div>
           </div>
         ))}
@@ -237,7 +243,7 @@ export function OutcomeReport({
           </div>
         )}
         {nothing ? (
-          <p className="text-sm text-ink-muted">Nenhum atendimento aberto {scope}.</p>
+          <p className="text-sm text-ink-muted">Nenhum atendimento {scope}.</p>
         ) : (
           !marked && (
             <p className="text-sm text-ink-muted">
@@ -247,6 +253,8 @@ export function OutcomeReport({
           )
         )}
       </div>
+
+      {report.salesWithoutValue.length > 0 && <SalesWithoutValueCard sales={report.salesWithoutValue} />}
 
       <QuoteFunnelCard quotes={report.quotes} scope={scope} />
 
@@ -327,6 +335,11 @@ export function OutcomeReport({
                     </td>
                     <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap text-ink-primary">
                       {a.soldValue > 0 ? formatCurrency(a.soldValue) : <span className="text-ink-muted">—</span>}
+                      {a.salesWithoutValue > 0 && (
+                        <span className="block text-xs text-status-warning">
+                          + {a.salesWithoutValue} sem valor
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap text-ink-secondary">
                       {a.quotes ? (
@@ -353,6 +366,46 @@ export function OutcomeReport({
           {agentHover.node}
         </div>
       </div>
+    </div>
+  );
+}
+
+// Vendas marcadas antes do valor ser obrigatório: sem o valor, ficam fora do
+// "R$ vendido". Cada uma abre a conversa, onde o valor vai no campo R$ embaixo
+// do nome do cliente (finalizada: só CEO/Gerente abrem).
+const SHOWN_WITHOUT_VALUE = 8;
+
+function SalesWithoutValueCard({ sales }: { sales: SaleWithoutValue[] }) {
+  const row = (s: SaleWithoutValue) => (
+    <li key={s.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2 text-sm">
+      <span className="w-12 shrink-0 text-ink-muted tabular-nums">{dayLabel(s.day)}</span>
+      <Link href={`/admin/whatsapp/suporte?c=${s.id}`} className="text-ink-primary hover:underline">
+        {s.customerName} <span className="text-ink-muted">#{s.number}</span>
+      </Link>
+      {s.agentName && <span className="text-xs text-ink-muted">{s.agentName}</span>}
+    </li>
+  );
+  return (
+    <div className="rounded-2xl border border-status-warning/40 bg-surface p-5 space-y-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 className="text-sm font-semibold text-ink-primary">
+          {sales.length} venda{sales.length === 1 ? "" : "s"} sem valor
+        </h3>
+        <span className="text-xs text-ink-muted">fora do R$ vendido</span>
+      </div>
+      <p className="text-xs text-ink-muted">
+        Marcadas antes do valor ser obrigatório. Abra a conversa e coloque o valor no campo R$, embaixo do nome do
+        cliente.
+      </p>
+      <ul className="divide-y divide-border/60">{sales.slice(0, SHOWN_WITHOUT_VALUE).map(row)}</ul>
+      {sales.length > SHOWN_WITHOUT_VALUE && (
+        <details>
+          <summary className="cursor-pointer text-xs text-ink-secondary hover:text-ink-primary">
+            Ver as outras {sales.length - SHOWN_WITHOUT_VALUE}
+          </summary>
+          <ul className="divide-y divide-border/60">{sales.slice(SHOWN_WITHOUT_VALUE).map(row)}</ul>
+        </details>
+      )}
     </div>
   );
 }
