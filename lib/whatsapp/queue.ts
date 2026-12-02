@@ -176,22 +176,58 @@ export function parseQueueTab(value: string | undefined): QueueTab {
 // depois da nossa última (apagada pra todos não conta). Calculado no banco —
 // a lista só carrega as 10 últimas mensagens, e quem mandou mais que isso
 // seguido estaria esperando há mais tempo do que elas mostram.
+// Uma passada só pelas mensagens (a última nossa de cada conversa vem da
+// janela), em vez de uma subconsulta por mensagem do cliente.
 export async function unansweredSince(conversationIds: string[]): Promise<Map<string, Date>> {
   if (conversationIds.length === 0) return new Map();
   const rows = await prisma.$queryRaw<{ id: string; since: Date }[]>`
-    SELECT m."conversationId" AS id, MIN(m."createdAt") AS since
-    FROM "Message" m
-    WHERE m."conversationId" IN (${Prisma.join(conversationIds)})
-      AND m.direction = 'IN'
-      AND m."deletedAt" IS NULL
-      AND m."createdAt" > COALESCE(
-        (SELECT MAX(o."createdAt") FROM "Message" o
-          WHERE o."conversationId" = m."conversationId" AND o.direction = 'OUT' AND o."deletedAt" IS NULL),
-        to_timestamp(0)
-      )
-    GROUP BY m."conversationId"
+    SELECT t.id, MIN(t."createdAt") AS since
+    FROM (
+      SELECT m."conversationId" AS id, m.direction, m."createdAt",
+        MAX(CASE WHEN m.direction = 'OUT' THEN m."createdAt" END)
+          OVER (PARTITION BY m."conversationId") AS "lastOut"
+      FROM "Message" m
+      WHERE m."conversationId" IN (${Prisma.join(conversationIds)})
+        AND m."deletedAt" IS NULL
+    ) t
+    WHERE t.direction = 'IN' AND (t."lastOut" IS NULL OR t."createdAt" > t."lastOut")
+    GROUP BY t.id
   `;
   return new Map(rows.map((r) => [r.id, r.since]));
+}
+
+// As últimas mensagens de cada conversa da lista (a mais nova primeiro): a
+// prévia, quem falou por último e há quanto tempo espera. Em SQL porque o
+// include do Prisma com take busca TODAS as mensagens das conversas e corta
+// na memória — com 300 conversas abertas, cada atualização da tela (a cada
+// mensagem nova, em toda tela aberta) relia o histórico inteiro da fila.
+export type ListMessage = { direction: string; body: string; mediaType: string | null; createdAt: Date };
+export const LIST_MESSAGES_PER_CONVERSATION = 10;
+
+export async function recentMessages(
+  conversationIds: string[],
+  perConversation = LIST_MESSAGES_PER_CONVERSATION
+): Promise<Map<string, ListMessage[]>> {
+  const byConversation = new Map<string, ListMessage[]>();
+  if (conversationIds.length === 0) return byConversation;
+  const rows = await prisma.$queryRaw<(ListMessage & { conversationId: string })[]>`
+    SELECT t."conversationId", t.direction, t.body, t."mediaType", t."createdAt"
+    FROM (
+      SELECT m."conversationId", m.direction, m.body, m."mediaType", m."createdAt",
+        ROW_NUMBER() OVER (PARTITION BY m."conversationId" ORDER BY m."createdAt" DESC) AS rn
+      FROM "Message" m
+      WHERE m."conversationId" IN (${Prisma.join(conversationIds)})
+        AND m."deletedAt" IS NULL
+    ) t
+    WHERE t.rn <= ${perConversation}
+    ORDER BY t."createdAt" DESC
+  `;
+  for (const { conversationId, ...message } of rows) {
+    const list = byConversation.get(conversationId);
+    if (list) list.push(message);
+    else byConversation.set(conversationId, [message]);
+  }
+  return byConversation;
 }
 
 type WithMessages = {

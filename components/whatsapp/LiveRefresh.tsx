@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
 // Atualiza a tela do Suporte quase na hora: pergunta a versão a cada 2 s
@@ -25,6 +25,15 @@ export function LiveRefresh({
   const router = useRouter();
   const seen = useRef(version);
   const lastRefresh = useRef(Date.now());
+  // Recarga ainda chegando: não pede outra em cima (com movimento, a versão
+  // muda a cada 2 s e as recargas se empilhavam — a tela travava e o clique
+  // do atendente esperava na fila). O que mudar nesse meio-tempo entra na
+  // próxima, porque a versão continua diferente.
+  const [refreshing, startRefresh] = useTransition();
+  const refreshingRef = useRef(false);
+  useEffect(() => {
+    refreshingRef.current = refreshing;
+  }, [refreshing]);
 
   useEffect(() => {
     seen.current = version;
@@ -37,11 +46,11 @@ export function LiveRefresh({
 
     function refresh() {
       lastRefresh.current = Date.now();
-      router.refresh();
+      startRefresh(() => router.refresh());
     }
 
     async function check() {
-      if (busy || stopped || document.visibilityState !== "visible") return;
+      if (busy || stopped || refreshingRef.current || document.visibilityState !== "visible") return;
       busy = true;
       try {
         const res = await fetch(url, { cache: "no-store" });

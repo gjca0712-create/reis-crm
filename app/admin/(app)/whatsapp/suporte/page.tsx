@@ -21,6 +21,7 @@ import {
   parseQueueView,
   queueBlockReason,
   queueListWhere,
+  recentMessages,
   seesWholeTeam,
   withWaitingSince,
 } from "@/lib/whatsapp/queue";
@@ -162,29 +163,20 @@ export default async function WhatsappSuportePage({
         })
       : null;
 
-  const conversations = finished
-    ? []
-    : await prisma.conversation.findMany({
+  // As consultas da fila, dos finalizados e dos retornos saem juntas (em
+  // paralelo): a tela recarrega a cada mensagem nova.
+  const [listRows, finishedTotal, finishedConversations, agentUsers, quoteRows] = await Promise.all([
+    finished
+      ? []
+      : prisma.conversation.findMany({
           where: { AND: [queueListWhere(viewer, view), filterWhere] },
           orderBy: supportOrderBy(filters.order),
           include: {
             customer: { select: { id: true, name: true, phone: true, bairro: true } },
             rating: true,
             assignedTo: { select: { id: true, name: true } },
-            // Últimas mensagens pra lista: a mais nova dá a prévia e se quem falou
-            // por último foi o cliente (sem resposta — negrito, igual o WhatsApp); a
-            // sequência dele no fim dá há quanto tempo espera. Apagada pra todos não
-            // conta: a resposta que sumiu não respondeu nada.
-            messages: {
-              where: { deletedAt: null },
-              orderBy: { createdAt: "desc" },
-              take: 10,
-              select: { direction: true, body: true, mediaType: true, createdAt: true },
-            },
           },
-      });
-
-  const [finishedTotal, finishedConversations, agentUsers] = await Promise.all([
+        }),
     finished ? prisma.conversation.count({ where: filterWhere }) : 0,
     finished
       ? prisma.conversation.findMany({
@@ -213,7 +205,36 @@ export default async function WhatsappSuportePage({
           select: { id: true, name: true },
           orderBy: { name: "asc" },
         }),
+    // Aba "Retornos": orçamentos em aberto (os da pessoa; Equipe: de todos), o
+    // contador da aba sempre — são os de hoje e os atrasados.
+    finished
+      ? []
+      : prisma.conversation.findMany({
+          where: { quoteStatus: "ABERTO", ...(teamView ? {} : { outcomeAgentId: session.userId }) },
+          orderBy: { followUpAt: "asc" },
+          take: 300,
+          select: {
+            id: true,
+            number: true,
+            status: true,
+            assignedToId: true,
+            sector: true,
+            outcomeValue: true,
+            outcomeAt: true,
+            createdAt: true,
+            followUpAt: true,
+            followUpCount: true,
+            customer: { select: { id: true, name: true } },
+            outcomeAgent: { select: { name: true } },
+          },
+        }),
   ]);
+  // Últimas mensagens pra lista: a mais nova dá a prévia e se quem falou por
+  // último foi o cliente (sem resposta — negrito, igual o WhatsApp); a
+  // sequência dele no fim dá há quanto tempo espera. Apagada pra todos não
+  // conta: a resposta que sumiu não respondeu nada.
+  const lastMessages = await recentMessages(listRows.map((c) => c.id));
+  const conversations = listRows.map((c) => ({ ...c, messages: lastMessages.get(c.id) ?? [] }));
   const finishedPages = Math.max(1, Math.ceil(finishedTotal / FINISHED_PAGE_SIZE));
   // Atendente só escolhe entre os setores que enxerga (o dele e a entrada geral).
   const sectorOptions = [
@@ -227,29 +248,6 @@ export default async function WhatsappSuportePage({
   // Aba "Sem resposta +4h": das que a pessoa vê (espera + as dela; Equipe:
   // todas), as que esperam resposta há mais de 4h — o contador aparece sempre.
   const overdue = overdueConversations(open, now);
-  // Aba "Retornos": orçamentos em aberto (os da pessoa; Equipe: de todos), o
-  // contador da aba sempre — são os de hoje e os atrasados.
-  const quoteRows = finished
-    ? []
-    : await prisma.conversation.findMany({
-        where: { quoteStatus: "ABERTO", ...(teamView ? {} : { outcomeAgentId: session.userId }) },
-        orderBy: { followUpAt: "asc" },
-        take: 300,
-        select: {
-          id: true,
-          number: true,
-          status: true,
-          assignedToId: true,
-          sector: true,
-          outcomeValue: true,
-          outcomeAt: true,
-          createdAt: true,
-          followUpAt: true,
-          followUpCount: true,
-          customer: { select: { id: true, name: true } },
-          outcomeAgent: { select: { name: true } },
-        },
-      });
   const followUps: (FollowUpItem & { due: boolean })[] = quoteRows.map((q) => {
     const followUpAt = q.followUpAt ?? now;
     return {

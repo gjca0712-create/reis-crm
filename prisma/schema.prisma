@@ -296,6 +296,8 @@ model Message {
 
   @@index([waMessageId])
   @@index([waCaptionMessageId])
+  // Mensagens de uma conversa, em ordem (fila, conversa aberta, tempo de espera).
+  @@index([conversationId, createdAt])
 }
 
 // Cópia exata (protobuf) de cada mensagem que o CRM mandou pelo WhatsApp, pelo
