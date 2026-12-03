@@ -19,7 +19,6 @@ const ROUTE_FEATURES: [string, Feature][] = [
   ["/admin/vendas", "vendas"],
   ["/admin/bairros", "bairros"],
   ["/admin/whatsapp/suporte", "whatsapp_suporte"],
-  ["/admin/whatsapp/campanhas", "whatsapp_campanhas"],
   ["/admin/atendentes", "atendentes"],
   ["/admin/avaliacoes", "avaliacoes"],
   ["/admin/auditoria", "auditoria"],

@@ -41,6 +41,7 @@ const nextConfig: NextConfig = {
     return [
       { source: "/admin/financeiro", destination: "/admin/dashboard", permanent: false },
       { source: "/admin/consultor", destination: "/admin/dashboard", permanent: false },
+      { source: "/admin/whatsapp/campanhas/:path*", destination: "/admin/dashboard", permanent: false },
     ];
   },
 

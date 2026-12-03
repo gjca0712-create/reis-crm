@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 
 // Compra do cliente = venda lançada no CRM (Sale) ou atendimento do WhatsApp
 // marcado Venda (Conversation.outcome, valor em outcomeValue). Vale pro total
-// gasto e pra recência (ficha, lista de clientes, painel e campanhas).
+// gasto e pra recência (ficha, lista de clientes e painel).
 // O orçamento antigo que "virou venda" porque o cliente comprou numa conversa
 // nova continua Orçamento — a venda é a da conversa nova, então não conta duas
 // vezes. Venda do WhatsApp não dá pontos nem cashback (isso é só da Sale).

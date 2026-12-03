@@ -687,7 +687,7 @@ async function recipientJids(sock: WASocket, phone: string, lid?: string | null)
 // SEM ele (55 + DDD + 8 dígitos), e mandar pro endereço com o 9 "sai" sem erro
 // nenhum e nunca chega. Quem escreveu pra gente já tem o telefone na forma do
 // WhatsApp (vem da própria mensagem); o problema é o cadastrado à mão — quando
-// o CRM inicia a conversa, ou numa campanha. Pergunta ao WhatsApp o endereço
+// o CRM inicia a conversa. Pergunta ao WhatsApp o endereço
 // certo, uma vez por número (cache de 24h). Sem resposta, manda como sempre mandou.
 const JID_LOOKUP_TTL_MS = 24 * 60 * 60_000;
 const MAX_JID_LOOKUPS_CACHED = 5000;
@@ -787,16 +787,6 @@ export async function sendWhatsAppText(
   if (!result) return NOT_SENT;
   rememberSentMessage(line, result.sent);
   return { sent: true, ref: refOf(result.sent, result.jid) };
-}
-
-// Versão só "saiu ou não" (campanhas não guardam a mensagem).
-export async function sendWhatsAppMessage(
-  line: WhatsAppLineId,
-  phone: string,
-  text: string,
-  lid?: string | null
-): Promise<boolean> {
-  return (await sendWhatsAppText(line, phone, text, lid)).sent;
 }
 
 export type OutboundMedia = {

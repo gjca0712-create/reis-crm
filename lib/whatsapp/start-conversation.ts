@@ -11,8 +11,7 @@ import { agentName, signAgentMessage } from "./signature";
 // Iniciar conversa pelo CRM. Até aqui conversa só nascia quando o cliente
 // escrevia primeiro. "Nova conversa" (WhatsApp Suporte) manda a primeira
 // mensagem por uma das linhas e já deixa a conversa com quem mandou (Em
-// atendimento). Uma de cada vez, texto escrito pelo atendente — disparo pra
-// vários é a tela de Campanhas. As server actions (suporte/actions.ts) só
+// atendimento). Uma de cada vez, texto escrito pelo atendente. As server actions (suporte/actions.ts) só
 // conferem a permissão e chamam daqui.
 
 export type ChatCustomerOption = { id: string; name: string; phone: string };

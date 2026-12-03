@@ -5,7 +5,7 @@ import { lockErpMirror, type ErpTx } from "./lock";
 // Dados de DEMONSTRAÇÃO pras telas Produtos/Dashboard, antes da ligação com o
 // ERP da loja existir — pra Reis ver as telas funcionando. Tudo gravado com
 // `demo = true`, só nas tabelas Erp* (nunca em Sale/Customer: não gera ponto,
-// cashback, nem aparece em cliente/campanha). Clientes, vendedores e
+// cashback, nem aparece em cliente). Clientes, vendedores e
 // fornecedores são FICTÍCIOS; telefone fica vazio de propósito (um número
 // inventado poderia ser de alguém de verdade).
 //

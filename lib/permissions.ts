@@ -10,7 +10,6 @@ export type Feature =
   | "vendas"
   | "bairros"
   | "whatsapp_suporte"
-  | "whatsapp_campanhas"
   | "whatsapp_gestao"
   | "atendentes"
   | "avaliacoes"
@@ -31,7 +30,6 @@ export const FEATURE_LABELS: Record<Feature, string> = {
   vendas: "Vendas",
   bairros: "Bairros",
   whatsapp_suporte: "WhatsApp Suporte",
-  whatsapp_campanhas: "WhatsApp Campanhas",
   whatsapp_gestao: "WhatsApp: métricas e atendimentos finalizados",
   atendentes: "Atendentes (gestão de equipe)",
   avaliacoes: "Avaliações",
@@ -82,7 +80,6 @@ const ROLE_FEATURES: Record<Role, Feature[]> = {
     "vendas",
     "bairros",
     "whatsapp_suporte",
-    "whatsapp_campanhas",
     "atendentes",
     "avaliacoes",
     "ocorrencias",
@@ -97,7 +94,6 @@ const ROLE_FEATURES: Record<Role, Feature[]> = {
     "vendas",
     "bairros",
     "whatsapp_suporte",
-    "whatsapp_campanhas",
     "ocorrencias",
     "leads",
   ],
@@ -148,7 +144,6 @@ const LANDING_ROUTES: [Feature, string][] = [
   ["leads", "/admin/leads"],
   ["ocorrencias", "/admin/ocorrencias"],
   ["whatsapp_suporte", "/admin/whatsapp/suporte"],
-  ["whatsapp_campanhas", "/admin/whatsapp/campanhas"],
   ["bairros", "/admin/bairros"],
   ["avaliacoes", "/admin/avaliacoes"],
   ["atendentes", "/admin/atendentes"],
