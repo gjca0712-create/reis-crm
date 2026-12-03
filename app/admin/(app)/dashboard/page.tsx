@@ -14,6 +14,7 @@ import { canAccess } from "@/lib/permissions";
 import { lastPurchaseDate, lastWhatsappSales } from "@/lib/customers/purchases";
 import { getErpDataStatus, revenueSeries, salesSummary } from "@/lib/erp/queries";
 import { periodKeys, resolvePeriod } from "@/lib/erp/period";
+import { ErpDataBanner } from "@/components/erp/ErpDataBanner";
 
 // Faturamento da loja: com o ERP ligado (dados reais, não a demonstração), a
 // receita, o gráfico por dia e as últimas vendas vêm do ERP — as vendas
@@ -42,7 +43,8 @@ async function loadStoreSales() {
 export default async function DashboardPage() {
   const session = await requireFeature("dashboard");
   const canSeeErp = canAccess(await getSessionFeatures(session), "financeiro");
-  const store = canSeeErp && (await getErpDataStatus()).mode === "live" ? await loadStoreSales() : null;
+  const erpStatus = canSeeErp ? await getErpDataStatus() : null;
+  const store = erpStatus?.mode === "live" ? await loadStoreSales() : null;
 
   const since30 = startOfDayNDaysAgo(29);
 
@@ -98,9 +100,20 @@ export default async function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold text-ink-primary">Dashboard</h1>
-        <p className="text-sm text-ink-muted mt-0.5">Visão geral dos últimos 30 dias</p>
+      <div className="flex items-start justify-between gap-3 flex-wrap">
+        <div>
+          <h1 className="text-xl font-semibold text-ink-primary">Dashboard</h1>
+          <p className="text-sm text-ink-muted mt-0.5">Visão geral dos últimos 30 dias</p>
+        </div>
+        {/* Faturamento vem do ERP: quando foi a última atualização + "Atualizar agora". */}
+        {erpStatus?.mode === "live" && (
+          <ErpDataBanner
+            mode={erpStatus.mode}
+            lastSyncAt={erpStatus.lastSyncAt}
+            syncRequested={erpStatus.syncRequested}
+            isCeo={session.role === "CEO"}
+          />
+        )}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
