@@ -35,6 +35,15 @@ const nextConfig: NextConfig = {
     contentSecurityPolicy: "default-src 'self'; script-src 'none'; sandbox;",
   },
 
+  // Telas que saíram do CRM (02/12/2026): link salvo vai pro Dashboard, que
+  // manda cada um pra primeira tela que ele pode ver.
+  async redirects() {
+    return [
+      { source: "/admin/financeiro", destination: "/admin/dashboard", permanent: false },
+      { source: "/admin/consultor", destination: "/admin/dashboard", permanent: false },
+    ];
+  },
+
   async headers() {
     return [
       {

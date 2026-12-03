@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { STORE_TIMEZONE, storeDayStart, type ErpPeriod } from "./period";
 import { isFreshSyncRequest } from "./sync-request";
 
-// Consultas das telas Financeiro/Produtos em cima do espelho do ERP (models
+// Consultas das telas Produtos/Dashboard em cima do espelho do ERP (models
 // Erp* em prisma/schema.prisma). Agregação no próprio Postgres (SQL), não em
 // JS: com o histórico real do ERP são centenas de milhares de itens.
 // Toda soma sai com ::float e toda contagem com ::int — senão o $queryRaw
@@ -13,8 +13,8 @@ import { isFreshSyncRequest } from "./sync-request";
 // verdade no Órbita (autorizada, não orçamento/DAV) é o programa de
 // sincronização, que só manda essas.
 
-// Exportados (VALID_SALE, at, inRange, LOCAL_DATA) pras consultas do Consultor
-// IA (lib/consultor/consultas.ts) seguirem as mesmas regras destas telas.
+// Exportados (VALID_SALE, at, inRange, LOCAL_DATA) pra outras consultas do ERP
+// seguirem as mesmas regras destas telas.
 export const VALID_SALE = Prisma.sql`s.cancelada = false`;
 
 // As colunas de data são `timestamp` SEM fuso, gravadas em UTC pelo Prisma. Já
@@ -41,19 +41,16 @@ export const LOCAL_DATA = Prisma.sql`(s.data AT TIME ZONE 'UTC' AT TIME ZONE ${S
 export type ErpDataMode = "empty" | "demo" | "live";
 
 // "live" assim que o ERP real começou a mandar QUALQUER coisa (a sincronização
-// cria o ErpSyncState antes de gravar) — mesmo que o primeiro lote tenha sido só
-// de contas a receber/pagar.
+// cria o ErpSyncState antes de gravar).
 export async function getErpDataStatus(): Promise<{ mode: ErpDataMode; lastSyncAt: Date | null; syncRequested: boolean }> {
-  const [state, demoSale, demoProduct, realSale, realProduct, realReceivable, realPayable] = await Promise.all([
+  const [state, demoSale, demoProduct, realSale, realProduct] = await Promise.all([
     prisma.erpSyncState.findUnique({ where: { id: "erp" } }),
     prisma.erpSale.findFirst({ where: { demo: true }, select: { id: true } }),
     prisma.erpProduct.findFirst({ where: { demo: true }, select: { id: true } }),
     prisma.erpSale.findFirst({ where: { demo: false }, select: { id: true } }),
     prisma.erpProduct.findFirst({ where: { demo: false }, select: { id: true } }),
-    prisma.erpReceivable.findFirst({ where: { demo: false }, select: { id: true } }),
-    prisma.erpPayable.findFirst({ where: { demo: false }, select: { id: true } }),
   ]);
-  const live = state || realSale || realProduct || realReceivable || realPayable;
+  const live = state || realSale || realProduct;
   const mode: ErpDataMode = live ? "live" : demoSale || demoProduct ? "demo" : "empty";
   return { mode, lastSyncAt: state?.lastSyncAt ?? null, syncRequested: isFreshSyncRequest(state?.requestedAt) };
 }
@@ -128,125 +125,6 @@ export async function salesBySeller(start: Date, end: Date) {
     WHERE ${VALID_SALE} AND ${inRange(start, end)}
     GROUP BY 1
     ORDER BY total DESC`;
-}
-
-// ---------------------------------------------------------------------------
-// Contas a receber / a pagar. "Em aberto" = não cancelado, pagoEm null e saldo
-// > 0 (saldo = valor - valorPago: pagamento parcial abate sem fechar a conta).
-// ---------------------------------------------------------------------------
-
-const OPEN_RECEIVABLE = Prisma.sql`r.cancelado = false AND r."pagoEm" IS NULL AND r.valor > r."valorPago"`;
-const OPEN_PAYABLE = Prisma.sql`p.cancelado = false AND p."pagoEm" IS NULL AND p.valor > p."valorPago"`;
-
-export async function receivablesOverview() {
-  const today = at(storeDayStart(0));
-  const in7 = at(storeDayStart(-7));
-  const in30 = at(storeDayStart(-30));
-  // Faixas de atraso por data de corte calculada aqui, no fuso da loja.
-  const late30 = at(storeDayStart(30));
-  const late60 = at(storeDayStart(60));
-  const late90 = at(storeDayStart(90));
-
-  const [totals] = await prisma.$queryRaw<
-    {
-      vencidoTotal: number;
-      vencidoQtd: number;
-      semanaTotal: number;
-      semanaQtd: number;
-      proximos30: number;
-      aging1: number;
-      aging31: number;
-      aging61: number;
-      aging90: number;
-    }[]
-  >`
-    WITH aberto AS (
-      SELECT (r.valor - r."valorPago") AS saldo, r.vencimento
-      FROM "ErpReceivable" r
-      WHERE ${OPEN_RECEIVABLE}
-    )
-    SELECT
-      COALESCE(SUM(saldo) FILTER (WHERE vencimento < ${today}), 0)::float AS "vencidoTotal",
-      COUNT(*) FILTER (WHERE vencimento < ${today})::int AS "vencidoQtd",
-      COALESCE(SUM(saldo) FILTER (WHERE vencimento >= ${today} AND vencimento < ${in7}), 0)::float AS "semanaTotal",
-      COUNT(*) FILTER (WHERE vencimento >= ${today} AND vencimento < ${in7})::int AS "semanaQtd",
-      COALESCE(SUM(saldo) FILTER (WHERE vencimento >= ${today} AND vencimento < ${in30}), 0)::float AS "proximos30",
-      COALESCE(SUM(saldo) FILTER (WHERE vencimento >= ${late30} AND vencimento < ${today}), 0)::float AS aging1,
-      COALESCE(SUM(saldo) FILTER (WHERE vencimento >= ${late60} AND vencimento < ${late30}), 0)::float AS aging31,
-      COALESCE(SUM(saldo) FILTER (WHERE vencimento >= ${late90} AND vencimento < ${late60}), 0)::float AS aging61,
-      COALESCE(SUM(saldo) FILTER (WHERE vencimento < ${late90}), 0)::float AS aging90
-    FROM aberto`;
-
-  // Quem está devendo (parcelas vencidas), maiores saldos primeiro.
-  const devedores = await prisma.$queryRaw<
-    {
-      clienteNome: string;
-      clienteTelefone: string | null;
-      parcelas: number;
-      saldo: number;
-      vencimentoMaisAntigo: Date;
-    }[]
-  >`
-    SELECT r."clienteNome", MAX(r."clienteTelefone") AS "clienteTelefone",
-           COUNT(*)::int AS parcelas,
-           SUM(r.valor - r."valorPago")::float AS saldo,
-           MIN(r.vencimento) AS "vencimentoMaisAntigo"
-    FROM "ErpReceivable" r
-    WHERE ${OPEN_RECEIVABLE} AND r.vencimento < ${today}
-    GROUP BY COALESCE(r."clienteCodigo"::text, r."clienteNome"), r."clienteNome"
-    ORDER BY saldo DESC
-    LIMIT 10`;
-
-  return { ...totals, devedores };
-}
-
-type PayableRow = { id: string; fornecedor: string; categoria: string | null; vencimento: Date; saldo: number };
-
-export async function payablesOverview() {
-  const today = at(storeDayStart(0));
-  const tomorrow = at(storeDayStart(-1));
-  const in7 = at(storeDayStart(-7));
-  const in30 = at(storeDayStart(-30));
-
-  const [totals] = await prisma.$queryRaw<
-    {
-      vencidoTotal: number;
-      vencidoQtd: number;
-      hojeTotal: number;
-      semanaTotal: number;
-      semanaQtd: number;
-      proximos30: number;
-    }[]
-  >`
-    SELECT
-      COALESCE(SUM(p.valor - p."valorPago") FILTER (WHERE p.vencimento < ${today}), 0)::float AS "vencidoTotal",
-      COUNT(*) FILTER (WHERE p.vencimento < ${today})::int AS "vencidoQtd",
-      COALESCE(SUM(p.valor - p."valorPago") FILTER (WHERE p.vencimento >= ${today} AND p.vencimento < ${tomorrow}), 0)::float AS "hojeTotal",
-      COALESCE(SUM(p.valor - p."valorPago") FILTER (WHERE p.vencimento >= ${today} AND p.vencimento < ${in7}), 0)::float AS "semanaTotal",
-      COUNT(*) FILTER (WHERE p.vencimento >= ${today} AND p.vencimento < ${in7})::int AS "semanaQtd",
-      COALESCE(SUM(p.valor - p."valorPago") FILTER (WHERE p.vencimento >= ${today} AND p.vencimento < ${in30}), 0)::float AS "proximos30"
-    FROM "ErpPayable" p
-    WHERE ${OPEN_PAYABLE}`;
-
-  // Duas listas separadas: se juntasse numa só por vencimento, conta velha
-  // esquecida no ERP empurraria as desta semana pra fora da tela.
-  // Vencidas: as mais recentes primeiro (as antigas costumam ser lixo do ERP).
-  const [vencidas, proximas] = await Promise.all([
-    prisma.$queryRaw<PayableRow[]>`
-      SELECT p.id, p.fornecedor, p.categoria, p.vencimento, (p.valor - p."valorPago")::float AS saldo
-      FROM "ErpPayable" p
-      WHERE ${OPEN_PAYABLE} AND p.vencimento < ${today}
-      ORDER BY p.vencimento DESC
-      LIMIT 5`,
-    prisma.$queryRaw<PayableRow[]>`
-      SELECT p.id, p.fornecedor, p.categoria, p.vencimento, (p.valor - p."valorPago")::float AS saldo
-      FROM "ErpPayable" p
-      WHERE ${OPEN_PAYABLE} AND p.vencimento >= ${today} AND p.vencimento < ${in30}
-      ORDER BY p.vencimento ASC
-      LIMIT 10`,
-  ]);
-
-  return { ...totals, vencidas, proximas };
 }
 
 // ---------------------------------------------------------------------------

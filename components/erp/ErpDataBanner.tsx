@@ -1,7 +1,7 @@
 import { Database, FlaskConical, RefreshCw, AlertTriangle } from "lucide-react";
 import { formatDateTime } from "@/lib/format";
 import type { ErpDataMode } from "@/lib/erp/queries";
-import { loadDemoDataAction, clearDemoDataAction } from "@/app/admin/(app)/financeiro/actions";
+import { loadDemoDataAction, clearDemoDataAction } from "@/lib/erp/actions";
 import { PendingButton } from "./PendingButton";
 import { SyncNowButton } from "./SyncNowButton";
 
@@ -43,7 +43,7 @@ export function ErpDataBanner({
         <div>
           <h2 className="text-base font-semibold text-ink-primary">Ainda não conectado ao ERP</h2>
           <p className="text-sm text-ink-muted mt-1 max-w-lg">
-            Esta tela mostra os números do sistema da loja (faturamento, margem, contas a pagar e a receber, estoque)
+            Esta tela mostra os números do sistema da loja (faturamento, margem, estoque)
             assim que a loja for conectada ao ERP.
           </p>
         </div>

@@ -1,4 +1,4 @@
-// Períodos das telas do ERP (Financeiro, Produtos) sempre no fuso da LOJA, não
+// Períodos das telas do ERP (Produtos, Dashboard) sempre no fuso da LOJA, não
 // do servidor: o Railway roda em UTC, e sem isso uma venda das 22h na Bahia
 // cairia no dia seguinte (lib/dates.ts usa o fuso do servidor). A Bahia não tem
 // horário de verão desde 2012 — UTC-3 fixo, então 00:00 na loja = 03:00 UTC.

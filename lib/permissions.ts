@@ -18,14 +18,14 @@ export type Feature =
   | "leads"
   | "auditoria"
   | "financeiro"
-  | "produtos"
-  | "consultor";
+  | "produtos";
 
 export const FEATURE_LABELS: Record<Feature, string> = {
   dashboard: "Dashboard (faturamento)",
-  financeiro: "Financeiro (ERP)",
+  // Não é mais uma tela (o Financeiro saiu em 02/12/2026): libera o faturamento
+  // da loja vindo do ERP no Dashboard e na tela Vendas pelo WhatsApp.
+  financeiro: "Faturamento da loja (ERP)",
   produtos: "Produtos (ERP)",
-  consultor: "Consultor IA",
   clientes: "Clientes",
   indicadores: "Indicadores",
   vendas: "Vendas",
@@ -57,11 +57,10 @@ export const CUSTOMIZABLE_FEATURES: Feature[] = (Object.keys(FEATURE_LABELS) as 
   (f) => !CEO_ONLY_FEATURES.includes(f) && !MANAGER_ONLY_FEATURES.includes(f)
 );
 
-// Números do ERP (faturamento, margem, contas a pagar/receber, custo) só pra
-// CEO e Gerente — nem personalizando dá pra liberar pra Vendedor/Atendente
-// (a grade de permissões nem mostra essas opções pra esses perfis). O
-// Consultor IA entra junto: ele lê esses mesmos números.
-export const MANAGEMENT_FEATURES: Feature[] = ["financeiro", "produtos", "consultor"];
+// Números do ERP (faturamento, margem, custo, estoque) só pra CEO e Gerente —
+// nem personalizando dá pra liberar pra Vendedor/Atendente (a grade de
+// permissões nem mostra essas opções pra esses perfis).
+export const MANAGEMENT_FEATURES: Feature[] = ["financeiro", "produtos"];
 const MANAGEMENT_ROLES: Role[] = ["CEO", "GERENTE"];
 
 export function customizableFeaturesFor(role: Role): Feature[] {
@@ -78,7 +77,6 @@ const ROLE_FEATURES: Record<Role, Feature[]> = {
     "dashboard",
     "financeiro",
     "produtos",
-    "consultor",
     "clientes",
     "indicadores",
     "vendas",
@@ -94,7 +92,6 @@ const ROLE_FEATURES: Record<Role, Feature[]> = {
   GERENTE: [
     "financeiro",
     "produtos",
-    "consultor",
     "clientes",
     "indicadores",
     "vendas",
@@ -145,7 +142,6 @@ export function canAccess(features: Feature[], feature: Feature): boolean {
 const LANDING_ROUTES: [Feature, string][] = [
   ["dashboard", "/admin/dashboard"],
   ["clientes", "/admin/clientes"],
-  ["financeiro", "/admin/financeiro"],
   ["produtos", "/admin/produtos"],
   ["vendas", "/admin/vendas"],
   ["indicadores", "/admin/indicadores"],

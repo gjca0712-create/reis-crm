@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { storeDayStart } from "./period";
 import { lockErpMirror, type ErpTx } from "./lock";
 
-// Dados de DEMONSTRAÇÃO pras telas Financeiro/Produtos, antes da ligação com o
+// Dados de DEMONSTRAÇÃO pras telas Produtos/Dashboard, antes da ligação com o
 // ERP da loja existir — pra Reis ver as telas funcionando. Tudo gravado com
 // `demo = true`, só nas tabelas Erp* (nunca em Sale/Customer: não gera ponto,
 // cashback, nem aparece em cliente/campanha). Clientes, vendedores e

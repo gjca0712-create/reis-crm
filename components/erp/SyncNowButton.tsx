@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { RefreshCw } from "lucide-react";
-import { requestErpSyncAction, erpSyncRequestStatusAction } from "@/app/admin/(app)/financeiro/actions";
+import { requestErpSyncAction, erpSyncRequestStatusAction } from "@/lib/erp/actions";
 
 // "Atualizar agora": anota o pedido no CRM e espera o programa da loja (que
 // confere a cada minuto) terminar a rodada — aí recarrega a tela com os números

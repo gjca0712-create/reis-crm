@@ -18,7 +18,7 @@ import { periodKeys, resolvePeriod } from "@/lib/erp/period";
 // Faturamento da loja: com o ERP ligado (dados reais, não a demonstração), a
 // receita, o gráfico por dia e as últimas vendas vêm do ERP — as vendas
 // lançadas à mão no CRM ficam pro programa de indicadores (cashback, pontos,
-// bairros). Só pra quem também pode ver o Financeiro (números do ERP são de
+// bairros). Só pra quem tem "Faturamento da loja (ERP)" (números do ERP são de
 // CEO e Gerente, ver lib/permissions.ts).
 async function loadStoreSales() {
   const period = resolvePeriod("30");

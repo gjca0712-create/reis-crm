@@ -1,6 +1,6 @@
 // Converte as respostas da API do AlphaDashboard pro contrato do espelho do
 // ERP (lib/erp/sync.ts), o mesmo que o antigo programa da loja mandava. Assim
-// as telas (Financeiro, Produtos) e o Consultor continuam lendo as mesmas
+// as telas (Produtos, Dashboard) continuam lendo as mesmas
 // tabelas Erp*, venha o dado de onde vier.
 //
 // Aqui só tem função pura (sem banco, sem rede): fácil de testar.

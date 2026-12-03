@@ -16,7 +16,6 @@
     "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "0.132.1",
     "@prisma/client": "^5.20.0",
     "@whiskeysockets/baileys": "6.7.24",
     "bcryptjs": "^2.4.3",

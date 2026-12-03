@@ -14,9 +14,7 @@ import { logAudit } from "@/lib/audit";
 // "next" pedido (ex: veio de um link direto ou de um redirect do middleware).
 const ROUTE_FEATURES: [string, Feature][] = [
   ["/admin/dashboard", "dashboard"],
-  ["/admin/financeiro", "financeiro"],
   ["/admin/produtos", "produtos"],
-  ["/admin/consultor", "consultor"],
   ["/admin/indicadores", "indicadores"],
   ["/admin/vendas", "vendas"],
   ["/admin/bairros", "bairros"],

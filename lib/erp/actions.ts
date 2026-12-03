@@ -9,7 +9,7 @@ import { generateDemoData, clearDemoData } from "@/lib/erp/demo";
 import { getErpDataStatus } from "@/lib/erp/queries";
 import { isFreshSyncRequest, requestSync } from "@/lib/erp/sync-request";
 
-// Botão "Atualizar agora" (Financeiro e Produtos): quem vê uma das duas telas.
+// Botão "Atualizar agora" (Produtos e Dashboard): quem vê os números do ERP.
 async function canSeeErp(): Promise<boolean> {
   const session = await getSession();
   if (!session) return false;
@@ -45,7 +45,7 @@ export async function loadDemoDataAction() {
     if (!("skipped" in result)) await logAudit({ actor: ceo, action: "erp.demo_load", details: result });
   }
 
-  revalidatePath("/admin/financeiro");
+  revalidatePath("/admin/dashboard");
   revalidatePath("/admin/produtos");
 }
 
@@ -54,6 +54,6 @@ export async function clearDemoDataAction() {
   await clearDemoData();
   await logAudit({ actor: ceo, action: "erp.demo_clear" });
 
-  revalidatePath("/admin/financeiro");
+  revalidatePath("/admin/dashboard");
   revalidatePath("/admin/produtos");
 }

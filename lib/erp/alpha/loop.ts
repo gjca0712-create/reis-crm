@@ -7,22 +7,21 @@
 //   (POST /sync-now), espera ele mandar e traz as vendas de hoje e ontem;
 // - vendas de hoje e ontem: a cada 10 min (o agente manda a cada 60 min, ou na
 //   hora quando alguém pede);
-// - produtos e contas: a cada 1 h (o agente manda o estoque no máximo 1x/h);
-// - conferência diária: relê 45 dias de vendas (venda cancelada depois) e as
-//   contas baixadas/canceladas dos últimos 2 anos;
+// - produtos: a cada 1 h (o agente manda o estoque no máximo 1x/h);
+// - conferência diária: relê 45 dias de vendas (venda cancelada depois);
+// Contas a pagar/receber não vêm mais (o Financeiro saiu do CRM em 02/12/2026).
 // - histórico: na primeira vez, volta 12 meses, 30 dias por vez.
 // O que já foi feito fica na linha "alpha" do ErpSyncState (campo lastBatch),
 // então um restart do servidor continua de onde parou.
 import { prisma } from "@/lib/prisma";
 import { pendingSyncRequest } from "../sync-request";
 import { ALPHA_ENV_VARS, AlphaError, alphaConfig, createAlphaClient, type AlphaClient } from "./client";
-import { diasAtras, importarContas, importarProdutos, importarVendas } from "./importer";
+import { diasAtras, importarProdutos, importarVendas } from "./importer";
 import { diaLoja } from "./map";
 
 const TICK_MS = 15_000;
 const VENDAS_MS = 10 * 60_000;
 const PRODUTOS_MS = 60 * 60_000;
-const CONTAS_MS = 60 * 60_000;
 const CONFERENCIA_MS = 24 * 60 * 60_000;
 // Depois do sync-now: o agente confere a cada 10 s e ainda precisa ler o Órbita e mandar.
 const ESPERA_AGENTE_MS = 45_000;
@@ -113,15 +112,7 @@ export async function rodadaAlpha(client: AlphaClient, agora = Date.now()): Prom
       await salvar({ produtosEm: agora, temDados: estado.temDados || r.lidos > 0 });
     }
 
-    // 4. Contas.
-    if (!estado.contasEm || agora - estado.contasEm >= CONTAS_MS) {
-      const inicio = Date.now();
-      const r = await importarContas(client, { diasFechados: 60 });
-      registrar("contas", r, inicio);
-      await salvar({ contasEm: agora, temDados: estado.temDados || r.lidos > 0 });
-    }
-
-    // 5. Histórico (primeira vez): 30 dias por passada, do mais recente pro mais antigo.
+    // 4. Histórico (primeira vez): 30 dias por passada, do mais recente pro mais antigo.
     if (!estado.historicoCompleto) {
       const limite = diaLoja(-DIAS_HISTORICO, agora);
       // Começa em anteontem (hoje e ontem já vêm na leitura rápida).
@@ -143,15 +134,12 @@ export async function rodadaAlpha(client: AlphaClient, agora = Date.now()): Prom
       return; // conferência diária só depois do histórico
     }
 
-    // 6. Conferência diária.
+    // 5. Conferência diária.
     if (!estado.conferenciaEm || agora - estado.conferenciaEm >= CONFERENCIA_MS) {
-      let inicio = Date.now();
+      const inicio = Date.now();
       const v = await importarVendas(client, diasAtras(2, 45, agora));
       registrar("conferência de vendas (45 dias)", v, inicio);
-      inicio = Date.now();
-      const c = await importarContas(client, { diasFechados: 730 });
-      registrar("conferência de contas", c, inicio);
-      await salvar({ conferenciaEm: agora, contasEm: agora });
+      await salvar({ conferenciaEm: agora });
     }
   } catch (err) {
     const msg = umaLinha(err);
