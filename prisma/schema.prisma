@@ -102,6 +102,10 @@ model Customer {
 
   referredById String?
   referredBy   Partner? @relation(fields: [referredById], references: [id])
+  // Quando a indicação foi feita (ou renovada pela última vez): o indicador só
+  // ganha cashback das compras nos 30 dias seguintes (lib/referral.ts). null =
+  // indicado antes de existir o campo (conta do cadastro).
+  referredAt   DateTime?
 
   sales         Sale[]
   loyaltyTx     LoyaltyTransaction[]
@@ -426,6 +430,11 @@ model ErpProduct {
   ativo         Boolean  @default(true)
   // Data de cadastro no ERP, se houver — produto novo não conta como "parado".
   cadastradoEm  DateTime?
+  // Última vez que o estoque mudou (importação do AlphaDashboard). Sem os itens
+  // das vendas, é o que diz se o produto está parado: estoque sem mexer há 30
+  // dias = nem vendeu nem comprou. null = desde antes de existir o campo
+  // (usa updatedAt).
+  estoqueAlteradoEm DateTime?
   demo          Boolean  @default(false)
   updatedAt     DateTime @updatedAt
 }

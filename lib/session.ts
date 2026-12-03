@@ -49,6 +49,20 @@ export async function requireFeature(feature: Feature): Promise<SessionPayload> 
   return session;
 }
 
+// Igual requireFeature, mas basta ter uma das telas (ação que aparece em mais
+// de uma tela, ex.: renovar indicação em Clientes e em Indicadores).
+export async function requireAnyFeature(features: Feature[]): Promise<SessionPayload> {
+  const session = await getSession();
+  if (!session) {
+    redirect("/admin/login");
+  }
+  const mine = await getSessionFeatures(session);
+  if (!features.some((f) => canAccess(mine, f))) {
+    redirect(defaultRouteFor(mine, session.role));
+  }
+  return session;
+}
+
 // Telas liberadas pra toda a equipe (ex.: chat interno) — só exige estar logado.
 export async function requireSession(): Promise<SessionPayload> {
   const session = await getSession();

@@ -97,7 +97,7 @@ export default async function ProdutosPage({
     productSales(period.start, period.end),
     revenueByGroup(period.start, period.end),
     stockouts(500),
-    deadStock(10),
+    deadStock(100),
   ]);
 
   const ranking = sortRanking(vendidos, order);
@@ -157,7 +157,7 @@ export default async function ProdutosPage({
           hint={
             parados.historicoSuficiente
               ? `${formatMoneyCompact(parados.valorTotal)} em mercadoria parada (custo)`
-              : `Precisa de ${parados.dias} dias de vendas no sistema (hoje: ${parados.historicoDias})`
+              : `Precisa de ${parados.dias} dias de acompanhamento (hoje: ${parados.historicoDias})`
           }
         />
       </div>
@@ -299,16 +299,22 @@ export default async function ProdutosPage({
 
         <Card
           title="Parados"
-          subtitle={`Tem estoque e não vende há mais de ${parados.dias} dias — dinheiro parado na prateleira`}
+          subtitle={
+            parados.modo === "vendas"
+              ? `Tem estoque e não vende há mais de ${parados.dias} dias — dinheiro parado na prateleira`
+              : `Tem estoque e o estoque não mexe há mais de ${parados.dias} dias (nem vendeu nem chegou) — dinheiro parado na prateleira`
+          }
         >
           {!parados.historicoSuficiente ? (
             <p className="text-sm text-ink-muted">
-              O sistema ainda tem só {parados.historicoDias} dia{parados.historicoDias === 1 ? "" : "s"} de vendas do
-              ERP. Com menos de {parados.dias} dias não dá pra saber o que está parado — essa lista aparece sozinha
-              quando o histórico completar.
+              {parados.modo === "vendas"
+                ? `O sistema ainda tem só ${parados.historicoDias} dia${parados.historicoDias === 1 ? "" : "s"} de vendas do ERP.`
+                : `O CRM começou a acompanhar o estoque há ${parados.historicoDias} dia${parados.historicoDias === 1 ? "" : "s"}.`}{" "}
+              Com menos de {parados.dias} dias não dá pra saber o que está parado — essa lista aparece sozinha quando
+              completar.
             </p>
           ) : (
-            <div className="space-y-1">
+            <div className="space-y-1 max-h-[32rem] overflow-y-auto pr-1">
               {parados.itens.map((p) => (
                 <div
                   key={p.codigo}
@@ -318,7 +324,13 @@ export default async function ProdutosPage({
                     <div className="text-sm text-ink-primary truncate">{p.descricao}</div>
                     <div className="text-xs text-ink-muted">
                       {formatQty(p.estoque, p.unidade)} em estoque ·{" "}
-                      {p.ultimaVenda ? `última venda ${formatDate(p.ultimaVenda)}` : "nunca vendeu"}
+                      {parados.modo === "estoque"
+                        ? p.desde
+                          ? `estoque parado desde ${formatDate(p.desde)}`
+                          : "estoque parado"
+                        : p.desde
+                          ? `última venda ${formatDate(p.desde)}`
+                          : "nunca vendeu"}
                     </div>
                   </div>
                   <span className="text-sm font-medium text-ink-primary tabular-nums shrink-0">

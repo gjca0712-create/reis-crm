@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Prisma } from "@prisma/client";
-import { Plus, MessageCircle, Cake, UserPlus } from "lucide-react";
+import { Plus, MessageCircle, Cake, UserPlus, Repeat, Timer, BellRing } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { formatDate, formatPhone, whatsappLink } from "@/lib/format";
 import { recencyBucket, daysUntilBirthday, RECENCY_LABELS, RECENCY_STATUS, type RecencyBucket } from "@/lib/calculations";
@@ -11,12 +11,30 @@ import { outcomeInfo } from "@/lib/whatsapp/outcome";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { LinkButton } from "@/components/ui/Button";
+import { StatTile } from "@/components/ui/StatTile";
 import { requireFeature } from "@/lib/session";
+import {
+  recurrenceByCustomer,
+  recurrenceSummary,
+  RECURRENCE_LABELS,
+  type Recurrence,
+  type RecurrenceStatus,
+} from "@/lib/customers/recurrence";
 
 const PAGE_SIZE = 50;
 const DAY_MS = 86_400_000;
 
-type Params = { q?: string; bairro?: string; recencia?: string; fase?: string; tipo?: string; p?: string };
+type Params = {
+  q?: string;
+  bairro?: string;
+  recencia?: string;
+  fase?: string;
+  recorrencia?: string;
+  tipo?: string;
+  p?: string;
+};
+
+const RECURRENCE_FILTERS: RecurrenceStatus[] = ["atrasado", "em-dia", "uma-compra"];
 
 // Recência pela data da última compra, igual ao recencyBucket (dias inteiros:
 // "até 30 dias" = comprou há menos de 31 dias), mas no banco — a lista é
@@ -59,8 +77,19 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
   const bairroFilter = contacts ? "" : (params.bairro ?? "");
   const recenciaFilter = (contacts ? "" : (params.recencia ?? "")) as RecencyBucket | "";
   const faseFilter = (contacts ? "" : (params.fase ?? "")) as FaseObra | "";
+  const recorrenciaFilter = (
+    !contacts && RECURRENCE_FILTERS.includes(params.recorrencia as RecurrenceStatus) ? params.recorrencia : ""
+  ) as RecurrenceStatus | "";
   const page = Math.max(1, Number.parseInt(params.p ?? "1", 10) || 1);
   const now = new Date();
+
+  // Recorrência de todos os clientes (uma consulta): resumo do topo, filtro e
+  // coluna da lista.
+  const recurrence = contacts ? new Map<string, Recurrence>() : await recurrenceByCustomer();
+  const summary = recurrenceSummary(recurrence);
+  const recurrenceIds = recorrenciaFilter
+    ? [...recurrence.entries()].filter(([, r]) => r.status === recorrenciaFilter).map(([id]) => id)
+    : null;
 
   const where: Prisma.CustomerWhereInput = {
     AND: [
@@ -69,6 +98,7 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
       bairroFilter ? { bairro: bairroFilter } : {},
       faseFilter ? { faseObra: faseFilter } : {},
       recencyWhere(recenciaFilter, now),
+      recurrenceIds ? { id: { in: recurrenceIds } } : {},
     ],
   };
 
@@ -99,7 +129,7 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
 
   const whatsappSales = contacts ? new Map<string, Date>() : await lastWhatsappSales(customers.map((c) => c.id));
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const hasFilters = Boolean(q || bairroFilter || recenciaFilter || faseFilter);
+  const hasFilters = Boolean(q || bairroFilter || recenciaFilter || faseFilter || recorrenciaFilter);
   const query = (overrides: Partial<Params>) => {
     const next = { ...params, ...overrides };
     const search = new URLSearchParams();
@@ -138,6 +168,32 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
           Contatos do WhatsApp <span className="text-ink-muted tabular-nums">{contactCount}</span>
         </Link>
       </div>
+
+      {!contacts && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <StatTile
+            label="Voltaram a comprar"
+            value={summary.compraram ? `${Math.round((summary.recorrentes / summary.compraram) * 100)}%` : "—"}
+            icon={Repeat}
+            hint={`${summary.recorrentes} de ${summary.compraram} clientes com compra voltaram pra comprar outro dia`}
+          />
+          <StatTile
+            label="Tempo típico entre compras"
+            value={summary.intervaloTipico !== null ? `${summary.intervaloTipico} dias` : "—"}
+            icon={Timer}
+            hint="De quanto em quanto tempo quem volta costuma voltar (mediana)"
+          />
+          <Link href={query({ recorrencia: "atrasado", p: undefined })} className="block rounded-2xl">
+            <StatTile
+              label="Atrasados pra voltar"
+              value={String(summary.atrasados)}
+              icon={BellRing}
+              hint="Costumavam voltar e passaram do tempo deles · ver lista"
+              className={`h-full hover:bg-surface-raised transition-colors ${summary.atrasados > 0 ? "border-status-warning/40" : ""}`}
+            />
+          </Link>
+        </div>
+      )}
 
       <Card>
         <form method="get" className="flex flex-wrap items-end gap-3">
@@ -194,6 +250,17 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
                       {label}
                     </option>
                   ))}
+                </select>
+              </div>
+              <div className="min-w-[180px]">
+                <label htmlFor="recorrencia" className="block text-xs text-ink-muted mb-1.5">
+                  Recorrência
+                </label>
+                <select id="recorrencia" name="recorrencia" defaultValue={recorrenciaFilter} className={selectClass}>
+                  <option value="">Todas</option>
+                  <option value="atrasado">Atrasados pra voltar</option>
+                  <option value="em-dia">Em dia</option>
+                  <option value="uma-compra">Só 1 compra</option>
                 </select>
               </div>
             </>
@@ -296,12 +363,14 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
                   <th className="font-medium py-3 px-4">Pontos</th>
                   <th className="font-medium py-3 px-4">Fase da obra</th>
                   <th className="font-medium py-3 px-4">Recência</th>
+                  <th className="font-medium py-3 px-4">Recorrência</th>
                   <th className="font-medium py-3 px-4 text-right">WhatsApp</th>
                 </tr>
               </thead>
               <tbody>
                 {customers.map((c) => {
                   const bucket = recencyBucket(lastPurchaseDate(c.sales[0]?.date, whatsappSales.get(c.id)));
+                  const rec = recurrence.get(c.id);
                   const birthdayDays = daysUntilBirthday(c.birthday);
                   const birthdaySoon = birthdayDays !== null && birthdayDays <= 7;
                   return (
@@ -334,6 +403,24 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
                       <td className="py-3 px-4">
                         <Badge status={RECENCY_STATUS[bucket]}>{RECENCY_LABELS[bucket]}</Badge>
                       </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        {!rec ? (
+                          <span className="text-ink-muted">—</span>
+                        ) : rec.intervaloDias === null ? (
+                          <span className="text-ink-muted">{RECURRENCE_LABELS["uma-compra"]}</span>
+                        ) : (
+                          <>
+                            <div className="text-ink-secondary">a cada {rec.intervaloDias} dias</div>
+                            <div
+                              className={`text-xs ${rec.status === "atrasado" ? "text-status-warning" : "text-status-good"}`}
+                            >
+                              {rec.status === "atrasado"
+                                ? `atrasado · ${rec.diasSemComprar} dias sem comprar`
+                                : RECURRENCE_LABELS[rec.status].toLowerCase()}
+                            </div>
+                          </>
+                        )}
+                      </td>
                       <td className="py-3 px-4 text-right">
                         <a
                           href={whatsappLink(c.phone)}
@@ -350,7 +437,7 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
                 })}
                 {customers.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="py-8 text-center text-ink-muted">
+                    <td colSpan={8} className="py-8 text-center text-ink-muted">
                       Nenhum cliente encontrado.
                     </td>
                   </tr>

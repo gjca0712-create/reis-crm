@@ -5,9 +5,17 @@ import { Plus, Trash2 } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { PROFISSAO_LABELS, DELIVERY_STATUS_LABELS } from "@/lib/constants";
 import { dayKey } from "@/lib/dates";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, formatDate } from "@/lib/format";
+import { REFERRAL_DAYS, referralActiveOn, referralValidUntil } from "@/lib/referral";
 
-type CustomerOption = { id: string; name: string; bairro: string; referredById: string | null };
+type CustomerOption = {
+  id: string;
+  name: string;
+  bairro: string;
+  referredById: string | null;
+  referredAt: string | null;
+  createdAt: string;
+};
 type PartnerOption = { id: string; name: string; profissao: string };
 type ItemRow = { productName: string; quantity: number; unitPrice: number };
 
@@ -25,13 +33,27 @@ export function SaleForm({
   customers: CustomerOption[];
   partners: PartnerOption[];
 }) {
+  // Local calendar day, not toISOString() (UTC) — for a Brazil user (UTC-3) at
+  // night, the UTC date can already be tomorrow.
+  const today = dayKey(new Date());
+
   const [customerId, setCustomerId] = useState("");
   const [partnerId, setPartnerId] = useState("");
-  const [touchedPartner, setTouchedPartner] = useState(false);
+  const [renewReferral, setRenewReferral] = useState(false);
+  const [date, setDate] = useState(today);
   const [items, setItems] = useState<ItemRow[]>([{ ...EMPTY_ITEM }]);
 
   const selectedCustomer = useMemo(() => customers.find((c) => c.id === customerId) ?? null, [customerId, customers]);
   const total = items.reduce((sum, item) => sum + (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0), 0);
+
+  // Cliente que já tem indicador: o cashback vai pra ele só se a indicação vale
+  // na data da venda (30 dias) ou se ele avisou que continua indicando.
+  const referrer = selectedCustomer?.referredById
+    ? (partners.find((p) => p.id === selectedCustomer.referredById) ?? null)
+    : null;
+  const saleDate = new Date(`${date || today}T12:00:00`);
+  const referralActive = selectedCustomer?.referredById ? referralActiveOn(selectedCustomer, saleDate) : false;
+  const referralEnd = selectedCustomer?.referredById ? referralValidUntil(selectedCustomer) : null;
 
   function updateItem(index: number, patch: Partial<ItemRow>) {
     setItems((prev) => prev.map((item, i) => (i === index ? { ...item, ...patch } : item)));
@@ -45,15 +67,9 @@ export function SaleForm({
 
   function handleCustomerChange(id: string) {
     setCustomerId(id);
-    if (!touchedPartner) {
-      const customer = customers.find((c) => c.id === id);
-      setPartnerId(customer?.referredById ?? "");
-    }
+    setPartnerId("");
+    setRenewReferral(false);
   }
-
-  // Local calendar day, not toISOString() (UTC) — for a Brazil user (UTC-3) at
-  // night, the UTC date can already be tomorrow.
-  const today = dayKey(new Date());
 
   return (
     <form action={action} className="space-y-5">
@@ -85,7 +101,13 @@ export function SaleForm({
         <div className="flex flex-wrap gap-4">
           <label className="block">
             <span className="block text-sm text-ink-secondary mb-1.5">Data</span>
-            <input name="date" type="date" defaultValue={today} className={`${inputClass} sm:max-w-[200px]`} />
+            <input
+              name="date"
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className={`${inputClass} sm:max-w-[200px]`}
+            />
           </label>
 
           <label className="block">
@@ -173,31 +195,59 @@ export function SaleForm({
           <input name="notes" placeholder="Ex: entrega urgente, pagamento em 2x..." className={inputClass} />
         </label>
 
-        <label className="block">
-          <span className="block text-sm text-ink-secondary mb-1.5">Indicador (recebe o cashback desta venda)</span>
-          <select
-            name="partnerId"
-            value={partnerId}
-            onChange={(e) => {
-              setTouchedPartner(true);
-              setPartnerId(e.target.value);
-            }}
-            className={inputClass}
-          >
-            <option value="">Nenhum (venda direta, sem cashback)</option>
-            {partners.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} · {PROFISSAO_LABELS[p.profissao] ?? p.profissao}
-              </option>
-            ))}
-          </select>
-          {selectedCustomer?.referredById && selectedCustomer.referredById === partnerId && (
-            <p className="text-xs text-ink-muted mt-1.5">
-              Preenchido automaticamente com quem indicou este cliente. O cashback vai para o indicador, não para o
-              cliente.
+        {selectedCustomer?.referredById ? (
+          <div className="rounded-lg border border-border bg-page px-3 py-3 space-y-2">
+            <input type="hidden" name="partnerId" value={selectedCustomer.referredById} />
+            <div className="text-sm text-ink-secondary">
+              Indicado por{" "}
+              <span className="font-medium text-ink-primary">{referrer?.name ?? "indicador removido"}</span>
+            </div>
+            <p className={`text-xs ${referralActive || renewReferral ? "text-status-good" : "text-status-warning"}`}>
+              {renewReferral
+                ? `Indicação renovada: o cashback desta venda vai pro indicador e vale mais ${REFERRAL_DAYS} dias a partir desta venda.`
+                : referralActive
+                  ? `Indicação valendo até ${referralEnd ? formatDate(referralEnd) : "—"}: o cashback desta venda vai pro indicador.`
+                  : `Indicação venceu em ${referralEnd ? formatDate(referralEnd) : "—"}: esta venda fica sem cashback, a não ser que o indicador tenha avisado que continua indicando.`}
             </p>
-          )}
-        </label>
+            {referrer && (
+              <label className="flex items-start gap-2 text-sm text-ink-secondary cursor-pointer">
+                <input
+                  type="checkbox"
+                  name="renewReferral"
+                  checked={renewReferral}
+                  onChange={(e) => setRenewReferral(e.target.checked)}
+                  className="mt-0.5 accent-gold-400"
+                />
+                <span>
+                  {referrer.name} avisou que continua indicando este cliente (renova por {REFERRAL_DAYS} dias)
+                </span>
+              </label>
+            )}
+          </div>
+        ) : (
+          <label className="block">
+            <span className="block text-sm text-ink-secondary mb-1.5">Indicador (recebe o cashback desta venda)</span>
+            <select
+              name="partnerId"
+              value={partnerId}
+              onChange={(e) => setPartnerId(e.target.value)}
+              className={inputClass}
+            >
+              <option value="">Nenhum (venda direta, sem cashback)</option>
+              {partners.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} · {PROFISSAO_LABELS[p.profissao] ?? p.profissao}
+                </option>
+              ))}
+            </select>
+            {partnerId && (
+              <p className="text-xs text-ink-muted mt-1.5">
+                Primeira indicação: ele passa a ser o indicador deste cliente e ganha o cashback das compras dele nos
+                próximos {REFERRAL_DAYS} dias. O cashback vai para o indicador, não para o cliente.
+              </p>
+            )}
+          </label>
+        )}
       </Card>
 
       <div className="flex justify-end gap-3">

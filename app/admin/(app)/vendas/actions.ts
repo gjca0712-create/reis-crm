@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { recordSale } from "@/lib/sales";
 import { requireFeature } from "@/lib/session";
+import { logReferralRenewal } from "@/lib/referral-audit";
 
 function str(formData: FormData, key: string) {
   const v = formData.get(key);
@@ -35,10 +36,11 @@ function parseItems(raw: string): ItemInput[] {
 // eletricista, etc.), nunca para o cliente que efetivamente comprou. O total é
 // sempre recalculado aqui a partir dos itens — nunca confiamos num total vindo do cliente.
 export async function createSale(formData: FormData) {
-  await requireFeature("vendas");
+  const session = await requireFeature("vendas");
 
   const customerId = str(formData, "customerId");
   const partnerId = str(formData, "partnerId") || null;
+  const renewReferral = formData.get("renewReferral") === "on";
   const notes = str(formData, "notes") || null;
   const dateRaw = str(formData, "date");
   const deliveryStatus = str(formData, "deliveryStatus") || "SEPARACAO";
@@ -55,13 +57,17 @@ export async function createSale(formData: FormData) {
 
   const date = dateRaw ? new Date(`${dateRaw}T12:00:00`) : new Date();
 
-  await recordSale({ customerId, partnerId, items, notes, date, deliveryStatus });
+  const result = await recordSale({ customerId, partnerId, renewReferral, items, notes, date, deliveryStatus });
+
+  if (result.referral === "renovada" && result.partnerId) {
+    await logReferralRenewal(session, customerId, result.partnerId, "na venda");
+  }
 
   revalidatePath("/admin/vendas");
   revalidatePath("/admin/dashboard");
   revalidatePath("/admin/bairros");
   revalidatePath("/admin/indicadores");
-  if (partnerId) revalidatePath(`/admin/indicadores/${partnerId}`);
+  if (result.partnerId) revalidatePath(`/admin/indicadores/${result.partnerId}`);
   revalidatePath(`/admin/clientes/${customerId}`);
   revalidatePath("/admin/clientes");
 

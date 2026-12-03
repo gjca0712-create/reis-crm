@@ -3,7 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { requireFeature } from "@/lib/session";
+import { requireAnyFeature, requireFeature } from "@/lib/session";
+import { renewCustomerReferral } from "@/lib/referral-audit";
 import { normalizePhone } from "@/lib/phone";
 import { hasBairro } from "@/lib/customers/contact";
 
@@ -41,6 +42,8 @@ export async function createCustomer(formData: FormData) {
       city: str(formData, "city") || "",
       notes: str(formData, "notes") || null,
       referredById: referredById || undefined,
+      // Indicação vale 30 dias a partir do cadastro (lib/referral.ts).
+      referredAt: referredById ? new Date() : undefined,
       birthday: parseDateInput(str(formData, "birthday")),
       faseObra: str(formData, "faseObra") || null,
     },
@@ -65,8 +68,14 @@ export async function updateCustomer(customerId: string, formData: FormData) {
   // Telefone trocado: o @lid guardado era do número antigo e, se ficasse, as
   // mensagens do CRM continuariam indo pra aquela conta (ver recipientJids em
   // lib/whatsapp/client.ts). A próxima mensagem do cliente grava o novo.
-  const current = await prisma.customer.findUnique({ where: { id: customerId }, select: { phone: true } });
+  const current = await prisma.customer.findUnique({
+    where: { id: customerId },
+    select: { phone: true, referredById: true },
+  });
   const phoneChanged = current?.phone !== phone;
+  // Trocou (ou pôs) o indicador: é uma indicação nova, vale 30 dias a partir de
+  // agora. Mesmo indicador: a data continua (renovar é pelo botão).
+  const referrerChanged = (current?.referredById ?? "") !== referredById;
 
   await prisma.customer.update({
     where: { id: customerId },
@@ -83,6 +92,7 @@ export async function updateCustomer(customerId: string, formData: FormData) {
       city: str(formData, "city") || "",
       notes: str(formData, "notes") || null,
       referredById: referredById || null,
+      ...(referrerChanged ? { referredAt: referredById ? new Date() : null } : {}),
       birthday: parseDateInput(str(formData, "birthday")),
       faseObra: str(formData, "faseObra") || null,
     },
@@ -91,4 +101,14 @@ export async function updateCustomer(customerId: string, formData: FormData) {
   revalidatePath("/admin/clientes");
   revalidatePath(`/admin/clientes/${customerId}`);
   redirect(`/admin/clientes/${customerId}`);
+}
+
+// Indicador avisou que continua indicando esse cliente: mais 30 dias de
+// cashback a partir de agora. Botão na tela do cliente e na do indicador.
+export async function renewReferralAction(customerId: string) {
+  const session = await requireAnyFeature(["clientes", "indicadores"]);
+  const partnerId = await renewCustomerReferral(session, customerId);
+
+  revalidatePath(`/admin/clientes/${customerId}`);
+  if (partnerId) revalidatePath(`/admin/indicadores/${partnerId}`);
 }

@@ -235,33 +235,49 @@ export async function stockouts(limit = 10) {
     LIMIT ${limit}`;
 }
 
-const DEAD_STOCK_DAYS = 90;
+const DEAD_STOCK_DAYS = 30;
 
-// Parados: tem estoque e não vende há 90+ dias (ou nunca vendeu). Ordenado
-// pelo dinheiro parado (estoque × custo). Só dá pra afirmar isso com pelo menos
-// 90 dias de vendas no espelho — antes disso `historicoDias` avisa a tela, senão
-// logo depois de ligar o ERP o catálogo inteiro apareceria como "nunca vendeu".
-// Produto cadastrado há menos de 90 dias também não conta.
-export async function deadStock(limit = 10) {
+type DeadStockRow = {
+  codigo: number;
+  descricao: string;
+  grupo: string | null;
+  unidade: string;
+  estoque: number;
+  valorParado: number | null;
+  // modo "vendas": última venda do produto (null = nunca vendeu).
+  // modo "estoque": última vez que o estoque mudou.
+  desde: Date | null;
+};
+
+// Parados: tem estoque e está parado há 30+ dias. Ordenado pelo dinheiro parado
+// (estoque × custo). Dois jeitos de saber, conforme o que o espelho tem:
+// - modo "vendas": com os itens das vendas (30+ dias deles), parado = não saiu
+//   em nenhuma venda nos últimos 30 dias (ou nunca vendeu).
+// - modo "estoque": sem os itens (o AlphaDashboard ainda não manda), parado =
+//   estoque não mexeu nos últimos 30 dias — nem vendeu nem chegou mercadoria.
+// Nos dois, antes de ter 30 dias de acompanhamento `historicoDias` avisa a
+// tela; senão, logo depois de ligar, o catálogo inteiro apareceria parado.
+export async function deadStock(limit = 30) {
   const since = storeDayStart(DEAD_STOCK_DAYS - 1);
-  const [[history], rows] = await Promise.all([
-    prisma.$queryRaw<{ primeira: Date | null }[]>`
-      SELECT MIN(s.data) AS primeira FROM "ErpSale" s WHERE ${VALID_SALE}`,
-    prisma.$queryRaw<
-      {
-        codigo: number;
-        descricao: string;
-        grupo: string | null;
-        unidade: string;
-        estoque: number;
-        valorParado: number | null;
-        ultimaVenda: Date | null;
-      }[]
-    >`
+  const diasDesde = (d: Date | null | undefined) =>
+    d ? Math.floor((Date.now() - new Date(d).getTime()) / 86_400_000) : 0;
+
+  const [itemHistory] = await prisma.$queryRaw<{ primeira: Date | null }[]>`
+    SELECT MIN(s.data) AS primeira
+    FROM "ErpSaleItem" i JOIN "ErpSale" s ON s.id = i."saleId"
+    WHERE ${VALID_SALE}`;
+  const modo: "vendas" | "estoque" = diasDesde(itemHistory?.primeira) >= DEAD_STOCK_DAYS ? "vendas" : "estoque";
+
+  let historicoDias: number;
+  let rows: DeadStockRow[];
+
+  if (modo === "vendas") {
+    historicoDias = diasDesde(itemHistory?.primeira);
+    rows = await prisma.$queryRaw<DeadStockRow[]>`
       SELECT p.codigo, p.descricao, p.grupo, p.unidade, p.estoque::float AS estoque,
              (CASE WHEN p.custo > 0 THEN p.estoque * p.custo END)::float AS "valorParado",
              (SELECT MAX(s.data) FROM "ErpSaleItem" i JOIN "ErpSale" s ON s.id = i."saleId"
-               WHERE i."produtoCodigo" = p.codigo AND ${VALID_SALE}) AS "ultimaVenda"
+               WHERE i."produtoCodigo" = p.codigo AND ${VALID_SALE}) AS desde
       FROM "ErpProduct" p
       WHERE p.ativo = true AND p.estoque > 0
         AND (p."cadastradoEm" IS NULL OR p."cadastradoEm" < ${at(since)})
@@ -269,14 +285,30 @@ export async function deadStock(limit = 10) {
           SELECT 1 FROM "ErpSaleItem" i JOIN "ErpSale" s ON s.id = i."saleId"
           WHERE i."produtoCodigo" = p.codigo AND ${VALID_SALE} AND s.data >= ${at(since)}
         )
-      ORDER BY "valorParado" DESC NULLS LAST`,
-  ]);
-
-  const historicoDias = history?.primeira
-    ? Math.floor((Date.now() - new Date(history.primeira).getTime()) / 86_400_000)
-    : 0;
+      ORDER BY "valorParado" DESC NULLS LAST`;
+  } else {
+    // Começo do acompanhamento = produto mais antigo sem mexer (a primeira
+    // importação, na prática).
+    const [watch] = await prisma.$queryRaw<{ inicio: Date | null }[]>`
+      SELECT MIN(COALESCE(p."estoqueAlteradoEm", p."updatedAt")) AS inicio
+      FROM "ErpProduct" p
+      WHERE p.demo = false`;
+    historicoDias = diasDesde(watch?.inicio);
+    rows =
+      historicoDias < DEAD_STOCK_DAYS
+        ? []
+        : await prisma.$queryRaw<DeadStockRow[]>`
+            SELECT p.codigo, p.descricao, p.grupo, p.unidade, p.estoque::float AS estoque,
+                   (CASE WHEN p.custo > 0 THEN p.estoque * p.custo END)::float AS "valorParado",
+                   COALESCE(p."estoqueAlteradoEm", p."updatedAt") AS desde
+            FROM "ErpProduct" p
+            WHERE p.ativo = true AND p.demo = false AND p.estoque > 0
+              AND COALESCE(p."estoqueAlteradoEm", p."updatedAt") < ${at(since)}
+            ORDER BY "valorParado" DESC NULLS LAST`;
+  }
 
   return {
+    modo,
     historicoDias,
     historicoSuficiente: historicoDias >= DEAD_STOCK_DAYS,
     dias: DEAD_STOCK_DAYS,

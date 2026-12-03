@@ -12,6 +12,7 @@ import {
   Cake,
   HardHat,
   UserPlus,
+  Repeat,
   type LucideIcon,
 } from "lucide-react";
 import type { Prisma } from "@prisma/client";
@@ -26,6 +27,9 @@ import { requireFeature, getSessionFeatures } from "@/lib/session";
 import { canAccess } from "@/lib/permissions";
 import { followUpLabel, outcomeInfo, quoteLostReasonLabel } from "@/lib/whatsapp/outcome";
 import { whatsappLineLabel } from "@/lib/whatsapp/lines";
+import { referralActiveOn, referralValidUntil } from "@/lib/referral";
+import { recurrenceFromDates, RECURRENCE_LABELS, RECURRENCE_STATUS } from "@/lib/customers/recurrence";
+import { RenewReferralButton } from "@/components/customers/RenewReferralButton";
 
 // Atendimentos do WhatsApp mostrados na ficha (os mais recentes).
 const CONVERSATIONS_SHOWN = 15;
@@ -112,6 +116,12 @@ export default async function ClienteDetailPage({ params }: { params: Promise<{ 
       : whatsappSales.length === purchases.length
         ? `${purchases.length} compra${purchases.length === 1 ? "" : "s"} pelo WhatsApp`
         : `${purchases.length} compras · ${whatsappSales.length} pelo WhatsApp`;
+  const recurrence = recurrenceFromDates(
+    purchases.map((p) => p.date),
+    now
+  );
+  const referralActive = customer.referredById ? referralActiveOn(customer, now) : false;
+  const referralEnd = customer.referredById ? referralValidUntil(customer) : null;
   const waMessage = `Olá ${customer.name.split(" ")[0]}, aqui é da Reis Materiais de Construção!`;
   const birthdayDays = daysUntilBirthday(customer.birthday);
 
@@ -190,11 +200,22 @@ export default async function ClienteDetailPage({ params }: { params: Promise<{ 
             <InfoRow icon={IdCard} label="CPF/CNPJ" value={customer.document ?? "—"} />
             <InfoRow icon={Cake} label="Aniversário" value={customer.birthday ? formatBirthday(customer.birthday) : "—"} />
             {customer.referredBy && (
-              <InfoRow
-                icon={Handshake}
-                label="Indicado por"
-                value={`${customer.referredBy.name} (${PROFISSAO_LABELS[customer.referredBy.profissao] ?? customer.referredBy.profissao})`}
-              />
+              <div className="flex items-start gap-2.5">
+                <Handshake className="w-4 h-4 text-ink-muted mt-0.5 shrink-0" />
+                <div className="space-y-1">
+                  <div className="text-xs text-ink-muted">Indicado por</div>
+                  <div className="text-ink-primary">
+                    {customer.referredBy.name} (
+                    {PROFISSAO_LABELS[customer.referredBy.profissao] ?? customer.referredBy.profissao})
+                  </div>
+                  <div className={`text-xs ${referralActive ? "text-status-good" : "text-status-warning"}`}>
+                    {referralActive
+                      ? `Indicação valendo até ${formatDate(referralEnd!)}`
+                      : `Indicação venceu em ${formatDate(referralEnd!)}: compras sem cashback até renovar`}
+                  </div>
+                  <RenewReferralButton customerId={customer.id} partnerName={customer.referredBy.name} />
+                </div>
+              </div>
             )}
           </div>
           {customer.address && <p className="text-sm text-ink-secondary pt-2 border-t border-border">{customer.address}</p>}
@@ -217,6 +238,45 @@ export default async function ClienteDetailPage({ params }: { params: Promise<{ 
             <div className="text-ink-secondary text-sm mb-1">Total gasto</div>
             <div className="text-2xl font-semibold text-ink-primary">{formatCurrency(totalGasto)}</div>
             <div className="text-xs text-ink-muted mt-1">{purchasesHint}</div>
+          </Card>
+          <Card>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <div className="flex items-center gap-2 text-ink-secondary text-sm">
+                <Repeat className="w-4 h-4 text-gold-400" /> Recorrência
+              </div>
+              {recurrence?.intervaloDias != null && (
+                <Badge status={RECURRENCE_STATUS[recurrence.status]}>{RECURRENCE_LABELS[recurrence.status]}</Badge>
+              )}
+            </div>
+            {!recurrence ? (
+              <div className="text-sm text-ink-muted">Ainda não comprou.</div>
+            ) : recurrence.intervaloDias === null ? (
+              <>
+                <div className="text-lg font-semibold text-ink-primary">1 compra</div>
+                <div className="text-xs text-ink-muted mt-1">
+                  Comprou só em {formatDate(recurrence.ultima)} · há {recurrence.diasSemComprar} dia
+                  {recurrence.diasSemComprar === 1 ? "" : "s"}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="text-lg font-semibold text-ink-primary">A cada {recurrence.intervaloDias} dias</div>
+                <div className="text-xs text-ink-muted mt-1 space-y-0.5">
+                  <div>
+                    Comprou em {recurrence.dias} dias diferentes desde {formatDate(recurrence.primeira)}
+                  </div>
+                  <div>
+                    Última: {formatDate(recurrence.ultima)} (há {recurrence.diasSemComprar} dia
+                    {recurrence.diasSemComprar === 1 ? "" : "s"})
+                  </div>
+                  <div className={recurrence.status === "atrasado" ? "text-status-warning" : undefined}>
+                    {recurrence.status === "atrasado"
+                      ? `Era pra ter voltado por volta de ${formatDate(recurrence.proxima!)}: vale chamar`
+                      : `Próxima compra esperada por volta de ${formatDate(recurrence.proxima!)}`}
+                  </div>
+                </div>
+              </>
+            )}
           </Card>
         </div>
       </div>

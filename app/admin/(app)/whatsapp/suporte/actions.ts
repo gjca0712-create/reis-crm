@@ -677,6 +677,12 @@ export async function saveContactDetails(conversationId: string, formData: FormD
     return { error: "Esse indicador não existe mais." };
   }
   const notes = field("notes");
+  // Trocou (ou pôs) o indicador: indicação nova, vale 30 dias a partir de agora
+  // (lib/referral.ts). Mesmo indicador: a data continua.
+  const referrerChanged =
+    referredById !== null &&
+    ((await prisma.customer.findUnique({ where: { id: customerId }, select: { referredById: true } }))
+      ?.referredById ?? "") !== referredById;
 
   await prisma.customer.update({
     where: { id: customerId },
@@ -686,6 +692,7 @@ export async function saveContactDetails(conversationId: string, formData: FormD
       ...(hasBairro(bairro) ? { isContact: false } : {}),
       ...(faseObra !== null ? { faseObra: faseObra || null } : {}),
       ...(referredById !== null ? { referredById: referredById || null } : {}),
+      ...(referrerChanged ? { referredAt: referredById ? new Date() : null } : {}),
       ...(notes !== null ? { notes: notes || null } : {}),
     },
   });

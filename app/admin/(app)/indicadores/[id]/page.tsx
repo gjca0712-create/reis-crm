@@ -7,6 +7,8 @@ import { PROFISSAO_LABELS } from "@/lib/constants";
 import { Card } from "@/components/ui/Card";
 import { requireFeature } from "@/lib/session";
 import { registerCashbackPayout } from "../actions";
+import { REFERRAL_DAYS, referralActiveOn, referralValidUntil } from "@/lib/referral";
+import { RenewReferralButton } from "@/components/customers/RenewReferralButton";
 
 export default async function IndicadorDetailPage({ params }: { params: Promise<{ id: string }> }) {
   await requireFeature("indicadores");
@@ -25,6 +27,21 @@ export default async function IndicadorDetailPage({ params }: { params: Promise<
   if (!partner) notFound();
 
   const payout = registerCashbackPayout.bind(null, partner.id);
+
+  // Indicação valendo primeiro (e a que vence antes no topo); depois as vencidas.
+  const now = new Date();
+  const referred = partner.customers
+    .map((c) => ({ ...c, active: referralActiveOn(c, now), validUntil: referralValidUntil(c) }))
+    .sort((a, b) =>
+      a.active !== b.active
+        ? a.active
+          ? -1
+          : 1
+        : a.active
+          ? a.validUntil.getTime() - b.validUntil.getTime()
+          : b.validUntil.getTime() - a.validUntil.getTime()
+    );
+  const activeCount = referred.filter((c) => c.active).length;
 
   return (
     <div className="space-y-6 max-w-4xl">
@@ -61,6 +78,12 @@ export default async function IndicadorDetailPage({ params }: { params: Promise<
         <Card>
           <div className="text-ink-secondary text-sm mb-1">Clientes indicados</div>
           <div className="text-2xl font-semibold text-ink-primary">{partner.customers.length}</div>
+          {partner.customers.length > 0 && (
+            <div className="text-xs text-ink-muted mt-1">
+              {activeCount} com indicação valendo · {partner.customers.length - activeCount} vencida
+              {partner.customers.length - activeCount === 1 ? "" : "s"}
+            </div>
+          )}
         </Card>
         <Card>
           <div className="text-ink-secondary text-sm mb-1">Chave Pix</div>
@@ -115,17 +138,26 @@ export default async function IndicadorDetailPage({ params }: { params: Promise<
           </div>
         </Card>
 
-        <Card title="Clientes indicados">
-          <div className="space-y-1 max-h-80 overflow-y-auto">
-            {partner.customers.map((c) => (
-              <Link
-                key={c.id}
-                href={`/admin/clientes/${c.id}`}
-                className="flex items-center justify-between text-sm py-1.5 px-2 -mx-2 rounded-lg hover:bg-surface-raised"
-              >
-                <span className="text-ink-primary">{c.name}</span>
-                <span className="text-xs text-ink-muted">{c.bairro}</span>
-              </Link>
+        <Card
+          title="Clientes indicados"
+          subtitle={`Cada indicação vale ${REFERRAL_DAYS} dias. Venceu: só volta a dar cashback se ele avisar que continua indicando`}
+        >
+          <div className="space-y-1 max-h-96 overflow-y-auto">
+            {referred.map((c) => (
+              <div key={c.id} className="py-2 border-b border-border/60 last:border-0 space-y-1">
+                <div className="flex items-center justify-between gap-3 text-sm">
+                  <Link href={`/admin/clientes/${c.id}`} className="text-ink-primary hover:text-gold-400 truncate">
+                    {c.name}
+                  </Link>
+                  <span className="text-xs text-ink-muted shrink-0">{c.bairro}</span>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className={`text-xs ${c.active ? "text-status-good" : "text-status-warning"}`}>
+                    {c.active ? `Valendo até ${formatDate(c.validUntil)}` : `Venceu em ${formatDate(c.validUntil)}`}
+                  </span>
+                  <RenewReferralButton customerId={c.id} partnerName={partner.name} compact />
+                </div>
+              </div>
             ))}
             {partner.customers.length === 0 && <p className="text-sm text-ink-muted">Nenhum cliente indicado ainda.</p>}
           </div>

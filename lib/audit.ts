@@ -18,7 +18,8 @@ export type AuditAction =
   | "erp.demo_clear"
   | "whatsapp.message_edit"
   | "whatsapp.message_delete"
-  | "consultor.settings_update";
+  | "consultor.settings_update"
+  | "referral.renew";
 
 export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "login.success": "Login realizado",
@@ -34,6 +35,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "whatsapp.message_edit": "Mensagem de WhatsApp editada",
   "whatsapp.message_delete": "Mensagem de WhatsApp apagada para todos",
   "consultor.settings_update": "Regras do Consultor IA alteradas",
+  "referral.renew": "Indicação renovada (indicador continua indicando)",
 };
 
 type AuditActor = { userId?: string; name: string; email?: string } | null;
