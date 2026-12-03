@@ -36,6 +36,13 @@ type Params = {
 
 const RECURRENCE_FILTERS: RecurrenceStatus[] = ["atrasado", "em-dia", "uma-compra"];
 
+// Há quanto tempo foi a última compra (dias no calendário da loja).
+function sinceLabel(days: number) {
+  if (days === 0) return "hoje";
+  if (days === 1) return "ontem";
+  return `há ${days} dias`;
+}
+
 // Recência pela data da última compra, igual ao recencyBucket (dias inteiros:
 // "até 30 dias" = comprou há menos de 31 dias), mas no banco — a lista é
 // paginada, então o filtro não pode ser feito depois de carregar. Compra =
@@ -407,7 +414,10 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
                         {!rec ? (
                           <span className="text-ink-muted">—</span>
                         ) : rec.intervaloDias === null ? (
-                          <span className="text-ink-muted">{RECURRENCE_LABELS["uma-compra"]}</span>
+                          <>
+                            <div className="text-ink-secondary">{RECURRENCE_LABELS["uma-compra"]}</div>
+                            <div className="text-xs text-ink-muted">comprou {sinceLabel(rec.diasSemComprar)}</div>
+                          </>
                         ) : (
                           <>
                             <div className="text-ink-secondary">a cada {rec.intervaloDias} dias</div>
@@ -416,7 +426,7 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
                             >
                               {rec.status === "atrasado"
                                 ? `atrasado · ${rec.diasSemComprar} dias sem comprar`
-                                : RECURRENCE_LABELS[rec.status].toLowerCase()}
+                                : `em dia · comprou ${sinceLabel(rec.diasSemComprar)}`}
                             </div>
                           </>
                         )}
