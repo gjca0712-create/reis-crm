@@ -145,9 +145,56 @@ export type ProductRanking = {
 
 export type ProductOrder = "receita" | "quantidade" | "margem";
 
+// De onde sai o "quanto vendeu" de cada produto:
+// - "itens": itens das vendas (quantidade, valor e custo de verdade);
+// - "estoque": enquanto o AlphaDashboard não manda os itens, a baixa do estoque
+//   entre uma leitura do catálogo e outra (ErpStockMove). É estimativa: valor =
+//   quantidade × preço de venda atual, e perda/ajuste de inventário também
+//   aparece como saída. `desde` = começo do acompanhamento (null = ainda não
+//   houve nenhuma leitura com estoque mexendo).
+export type SalesSource = { fonte: "itens" | "estoque"; desde: Date | null };
+
+export async function salesSource(): Promise<SalesSource> {
+  const item = await prisma.erpSaleItem.findFirst({ select: { id: true } });
+  if (item) return { fonte: "itens", desde: null };
+  const first = await prisma.erpStockMove.findFirst({ orderBy: { data: "asc" }, select: { data: true } });
+  return { fonte: "estoque", desde: first?.data ?? null };
+}
+
+// Saídas do estoque no período, por produto (fonte "estoque").
+async function stockOutflow(start: Date, end: Date) {
+  return prisma.$queryRaw<
+    {
+      codigo: number;
+      descricao: string;
+      grupo: string | null;
+      unidade: string | null;
+      estoque: number;
+      quantidade: number;
+      receita: number;
+      lucro: number | null;
+    }[]
+  >`
+    SELECT p.codigo, p.descricao, p.grupo, p.unidade, p.estoque::float AS estoque,
+           SUM(-m.delta)::float AS quantidade,
+           (SUM(-m.delta) * p."precoVarejo")::float AS receita,
+           (CASE WHEN p.custo > 0 THEN SUM(-m.delta) * (p."precoVarejo" - p.custo) END)::float AS lucro
+    FROM "ErpStockMove" m
+    JOIN "ErpProduct" p ON p.codigo = m.codigo
+    WHERE m.delta < 0 AND m.data >= ${at(start)} AND m.data < ${at(end)}
+    GROUP BY p.codigo, p.descricao, p.grupo, p.unidade, p.estoque, p."precoVarejo", p.custo
+    ORDER BY receita DESC`;
+}
+
 // Todos os produtos vendidos no período (ordenados por faturamento) — a tela
 // usa pra ranking e curva ABC. Custo: soma só dos itens com custo conhecido.
-export async function productSales(start: Date, end: Date): Promise<ProductRanking[]> {
+export async function productSales(start: Date, end: Date, fonte: SalesSource["fonte"] = "itens"): Promise<ProductRanking[]> {
+  if (fonte === "estoque") {
+    return (await stockOutflow(start, end)).map((r) => ({
+      ...r,
+      margemPct: r.lucro != null && r.receita > 0 ? (r.lucro / r.receita) * 100 : null,
+    }));
+  }
   const rows = await prisma.$queryRaw<
     {
       codigo: number;
@@ -193,7 +240,16 @@ export async function productSales(start: Date, end: Date): Promise<ProductRanki
   });
 }
 
-export async function revenueByGroup(start: Date, end: Date) {
+export async function revenueByGroup(start: Date, end: Date, fonte: SalesSource["fonte"] = "itens") {
+  if (fonte === "estoque") {
+    return prisma.$queryRaw<{ grupo: string; receita: number }[]>`
+      SELECT COALESCE(p.grupo, 'Sem grupo') AS grupo, SUM(-m.delta * p."precoVarejo")::float AS receita
+      FROM "ErpStockMove" m
+      JOIN "ErpProduct" p ON p.codigo = m.codigo
+      WHERE m.delta < 0 AND m.data >= ${at(start)} AND m.data < ${at(end)}
+      GROUP BY 1
+      ORDER BY receita DESC`;
+  }
   return prisma.$queryRaw<{ grupo: string; receita: number }[]>`
     SELECT COALESCE(p.grupo, 'Sem grupo') AS grupo, SUM(i."valorTotal")::float AS receita
     FROM "ErpSaleItem" i
@@ -219,11 +275,23 @@ export async function stockOverview() {
 }
 
 // Ruptura: produto que VENDE (teve venda nos últimos 30 dias) e está sem estoque.
-export async function stockouts(limit = 10) {
+// Fonte "estoque": saiu do estoque nos últimos 30 dias e zerou.
+type StockoutRow = { codigo: number; descricao: string; grupo: string | null; unidade: string; estoque: number; vendido30: number; receita30: number };
+
+export async function stockouts(limit = 10, fonte: SalesSource["fonte"] = "itens") {
   const since = at(storeDayStart(29));
-  return prisma.$queryRaw<
-    { codigo: number; descricao: string; grupo: string | null; unidade: string; estoque: number; vendido30: number; receita30: number }[]
-  >`
+  if (fonte === "estoque") {
+    return prisma.$queryRaw<StockoutRow[]>`
+      SELECT p.codigo, p.descricao, p.grupo, p.unidade, p.estoque::float AS estoque,
+             SUM(-m.delta)::float AS vendido30, (SUM(-m.delta) * p."precoVarejo")::float AS receita30
+      FROM "ErpProduct" p
+      JOIN "ErpStockMove" m ON m.codigo = p.codigo
+      WHERE p.ativo = true AND p.estoque <= 0 AND m.delta < 0 AND m.data >= ${since}
+      GROUP BY p.codigo, p.descricao, p.grupo, p.unidade, p.estoque, p."precoVarejo"
+      ORDER BY receita30 DESC
+      LIMIT ${limit}`;
+  }
+  return prisma.$queryRaw<StockoutRow[]>`
     SELECT p.codigo, p.descricao, p.grupo, p.unidade, p.estoque::float AS estoque,
            SUM(i.quantidade)::float AS vendido30, SUM(i."valorTotal")::float AS receita30
     FROM "ErpProduct" p

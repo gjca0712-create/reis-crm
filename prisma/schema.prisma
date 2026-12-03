@@ -439,6 +439,20 @@ model ErpProduct {
   updatedAt     DateTime @updatedAt
 }
 
+// Estoque que mexeu entre duas leituras do catálogo no AlphaDashboard (de hora
+// em hora). Enquanto a API não manda os itens das vendas, a baixa do estoque é
+// o que mostra o que está saindo (Mais vendidos, curva ABC, Em falta — ver
+// lib/erp/queries.ts salesSource).
+model ErpStockMove {
+  id     String   @id @default(cuid())
+  codigo Int // ErpProduct.codigo
+  data   DateTime @default(now())
+  delta  Decimal  @db.Decimal(14, 3) // estoque novo − anterior: negativo = saiu
+
+  @@index([data])
+  @@index([codigo])
+}
+
 // saidanota — só venda válida (autorizada, não cancelada, não orçamento/DAV).
 model ErpSale {
   id            String   @id @default(cuid())

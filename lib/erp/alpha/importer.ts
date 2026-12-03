@@ -158,6 +158,9 @@ export async function importarProdutos(client: AlphaClient): Promise<Resultado> 
   // Produto novo ou com o estoque diferente: marca quando o estoque mexeu
   // (produtos parados, lib/erp/queries.ts deadStock).
   const estoqueMexeu: number[] = [];
+  // Quanto o estoque andou desde a leitura anterior (só produto que já existia:
+  // o primeiro estoque de um produto não é entrada nem saída).
+  const movimentos: { codigo: number; delta: number }[] = [];
   for (const p of produtos) {
     vistos.add(p.codigo);
     const a = atuais.get(p.codigo);
@@ -175,6 +178,9 @@ export async function importarProdutos(client: AlphaClient): Promise<Resultado> 
       a.ativo === novo.ativo;
     if (!igual) gravar_.push(novo);
     if (!a || a.demo || !mesmoNumero(a.estoque, novo.estoque)) estoqueMexeu.push(p.codigo);
+    if (a && !a.demo && !mesmoNumero(a.estoque, novo.estoque)) {
+      movimentos.push({ codigo: p.codigo, delta: Math.round((novo.estoque - Number(a.estoque)) * 1000) / 1000 });
+    }
   }
   // O /estoque traz só produto ativo: o que sumiu do catálogo foi desativado no
   // Órbita. Só com a leitura completa, senão uma falha no meio desativaria tudo.
@@ -194,6 +200,11 @@ export async function importarProdutos(client: AlphaClient): Promise<Resultado> 
     await prisma.erpProduct.updateMany({
       where: { codigo: { in: estoqueMexeu.slice(i, i + 5000) } },
       data: { estoqueAlteradoEm: agora },
+    });
+  }
+  for (let i = 0; i < movimentos.length; i += 5000) {
+    await prisma.erpStockMove.createMany({
+      data: movimentos.slice(i, i + 5000).map((m) => ({ ...m, data: agora })),
     });
   }
   return { lidos: itens.length, gravados: gravar_.length, recusados, avisos };

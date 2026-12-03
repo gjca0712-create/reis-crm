@@ -1,5 +1,5 @@
 import { Boxes, Package, PackageX, Clock } from "lucide-react";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { requireFeature } from "@/lib/session";
 import { resolvePeriod } from "@/lib/erp/period";
 import {
@@ -9,6 +9,7 @@ import {
   stockOverview,
   stockouts,
   deadStock,
+  salesSource,
   type ProductRanking,
   type ProductOrder,
 } from "@/lib/erp/queries";
@@ -92,13 +93,19 @@ export default async function ProdutosPage({
     );
   }
 
+  // Sem os itens das vendas (o AlphaDashboard ainda não manda), o que vendeu
+  // sai da baixa do estoque — ver lib/erp/queries.ts salesSource.
+  const fonte = await salesSource();
+  const peloEstoque = fonte.fonte === "estoque";
   const [estoque, vendidos, grupos, ruptura, parados] = await Promise.all([
     stockOverview(),
-    productSales(period.start, period.end),
-    revenueByGroup(period.start, period.end),
-    stockouts(500),
+    productSales(period.start, period.end, fonte.fonte),
+    revenueByGroup(period.start, period.end, fonte.fonte),
+    stockouts(500, fonte.fonte),
     deadStock(100),
   ]);
+  // Acompanhamento começou no meio do período: o número cobre só desde então.
+  const desdeNoPeriodo = peloEstoque && fonte.desde && fonte.desde > period.start ? fonte.desde : null;
 
   const ranking = sortRanking(vendidos, order);
   const abc = abcCurve(vendidos);
@@ -147,7 +154,11 @@ export default async function ProdutosPage({
           label="Em falta (vende e zerou)"
           value={String(ruptura.length)}
           icon={PackageX}
-          hint="Produtos com venda nos últimos 30 dias e estoque zerado"
+          hint={
+            peloEstoque
+              ? "Produtos que saíram do estoque nos últimos 30 dias e zeraram"
+              : "Produtos com venda nos últimos 30 dias e estoque zerado"
+          }
           className={ruptura.length > 0 ? "border-status-critical/40" : undefined}
         />
         <StatTile
@@ -164,7 +175,11 @@ export default async function ProdutosPage({
 
       <Card
         title={`Mais vendidos · ${period.label}`}
-        subtitle={`${vendidos.length} produtos vendidos no período · top ${RANKING_SIZE}`}
+        subtitle={
+          peloEstoque
+            ? `${vendidos.length} produtos saíram do estoque${desdeNoPeriodo ? ` desde ${formatDateTime(desdeNoPeriodo)}` : " no período"} · top ${RANKING_SIZE}`
+            : `${vendidos.length} produtos vendidos no período · top ${RANKING_SIZE}`
+        }
         action={
           <div className="flex gap-1 bg-surface-raised rounded-lg p-1">
             {ORDERS.map((o) => (
@@ -181,6 +196,12 @@ export default async function ProdutosPage({
           </div>
         }
       >
+        {peloEstoque && (
+          <p className="text-xs text-ink-muted mb-3">
+            Pela baixa no estoque, lida de hora em hora: o ERP ainda não manda os itens de cada venda. Faturamento e lucro
+            são estimados pelo preço de venda e o custo de hoje. Ajuste de inventário também conta como saída.
+          </p>
+        )}
         <div className="overflow-x-auto -mx-5 px-5">
           <table className="w-full text-sm">
             <thead>
@@ -229,7 +250,11 @@ export default async function ProdutosPage({
               {ranking.length === 0 && (
                 <tr>
                   <td colSpan={7} className="py-6 text-center text-ink-muted">
-                    Nenhuma venda no período.
+                    {peloEstoque && !fonte.desde
+                      ? "O CRM começou a acompanhar a saída do estoque agora: a lista aparece na próxima leitura do ERP (de hora em hora)."
+                      : peloEstoque
+                        ? "Nenhum produto saiu do estoque no período."
+                        : "Nenhuma venda no período."}
                   </td>
                 </tr>
               )}
@@ -239,7 +264,14 @@ export default async function ProdutosPage({
       </Card>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Card title="Curva ABC" subtitle="Quantos produtos fazem o faturamento da loja">
+        <Card
+          title="Curva ABC"
+          subtitle={
+            peloEstoque
+              ? `Quantos produtos fazem o faturamento da loja (estimado pela saída do estoque${desdeNoPeriodo ? ` desde ${formatDate(desdeNoPeriodo)}` : ""})`
+              : "Quantos produtos fazem o faturamento da loja"
+          }
+        >
           <div className="space-y-3">
             {abcRows.map((r) => (
               <div key={r.cls} className="flex items-center gap-4 rounded-xl bg-surface-raised px-4 py-3">
@@ -262,7 +294,14 @@ export default async function ProdutosPage({
           </div>
         </Card>
 
-        <Card title="Faturamento por grupo" subtitle={period.label}>
+        <Card
+          title="Faturamento por grupo"
+          subtitle={
+            peloEstoque
+              ? `${desdeNoPeriodo ? `Desde ${formatDate(desdeNoPeriodo)}` : period.label} · estimado pela saída do estoque`
+              : period.label
+          }
+        >
           <BarList
             rows={grupos.slice(0, 10).map((g) => ({
               label: g.grupo,
@@ -275,14 +314,21 @@ export default async function ProdutosPage({
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Card title="Em falta" subtitle="Vendeu nos últimos 30 dias e o estoque zerou — venda perdida">
+        <Card
+          title="Em falta"
+          subtitle={
+            peloEstoque
+              ? "Saiu do estoque nos últimos 30 dias e zerou — venda perdida"
+              : "Vendeu nos últimos 30 dias e o estoque zerou — venda perdida"
+          }
+        >
           <div className="space-y-1">
             {ruptura.slice(0, 10).map((p) => (
               <div key={p.codigo} className="flex items-center justify-between gap-3 py-2 border-b border-border/60 last:border-0">
                 <div className="min-w-0">
                   <div className="text-sm text-ink-primary truncate">{p.descricao}</div>
                   <div className="text-xs text-ink-muted">
-                    Vendeu {formatQty(p.vendido30, p.unidade)} ({formatMoneyCompact(p.receita30)}) em 30 dias
+                    {peloEstoque ? "Saiu" : "Vendeu"} {formatQty(p.vendido30, p.unidade)} ({formatMoneyCompact(p.receita30)}) em 30 dias
                   </div>
                 </div>
                 <Badge status="critical">{formatQty(p.estoque, p.unidade)}</Badge>
