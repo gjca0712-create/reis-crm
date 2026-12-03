@@ -109,6 +109,10 @@ model Customer {
   ratings       Rating[]
   occurrences   Occurrence[]
   leadsConverted Lead[]
+
+  // Toda mensagem que chega procura o cliente pelo telefone (ou pelo @lid).
+  @@index([phone])
+  @@index([whatsappLid])
 }
 
 model Sale {
@@ -128,6 +132,8 @@ model Sale {
 
   items       SaleItem[]
   occurrences Occurrence[]
+
+  @@index([customerId])
 }
 
 // Itens de uma venda — o que de fato foi comprado (produto, quantidade, preço).
@@ -220,6 +226,13 @@ model Conversation {
   messages  Message[]
   rating    Rating?
   transfers ConversationTransfer[]
+
+  // Sem índice, cada atualização da fila (a cada mensagem nova, em toda tela
+  // aberta) lia a tabela inteira. Criados à mão no Railway (SQL do commit).
+  @@index([customerId])
+  @@index([status, lastMessageAt])
+  @@index([outcomeAt])
+  @@index([quoteStatus, followUpAt])
 }
 
 // Transferência de uma conversa pra outro setor ou direto pra um atendente, com
@@ -298,6 +311,8 @@ model Message {
   @@index([waCaptionMessageId])
   // Mensagens de uma conversa, em ordem (fila, conversa aberta, tempo de espera).
   @@index([conversationId, createdAt])
+  // Métricas: mensagens do período.
+  @@index([createdAt])
 }
 
 // Cópia exata (protobuf) de cada mensagem que o CRM mandou pelo WhatsApp, pelo

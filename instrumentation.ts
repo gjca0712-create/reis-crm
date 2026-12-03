@@ -5,6 +5,9 @@
 // depois que a página carrega (ver ensureAllWhatsAppStarted em lib/whatsapp/client.ts).
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
+    // "[lento]" no log: consultas demoradas e servidor travado.
+    const { startPerfMonitor } = await import("@/lib/perf-monitor");
+    await startPerfMonitor();
     const { ensureAllWhatsAppStarted } = await import("@/lib/whatsapp/client");
     console.log("Reconectando linhas de WhatsApp já pareadas (boot do servidor)...");
     await ensureAllWhatsAppStarted().catch((err) => {
