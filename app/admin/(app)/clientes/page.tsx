@@ -12,7 +12,8 @@ import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { LinkButton } from "@/components/ui/Button";
 import { StatTile } from "@/components/ui/StatTile";
-import { requireFeature } from "@/lib/session";
+import { getSessionFeatures, requireFeature } from "@/lib/session";
+import { canAccess } from "@/lib/permissions";
 import {
   recurrenceByCustomer,
   recurrenceSummary,
@@ -77,7 +78,8 @@ function recencyWhere(bucket: RecencyBucket | "", now: Date): Prisma.CustomerWhe
 // WhatsApp (Customer.isContact — chegaram por mensagem e ainda não têm
 // cadastro). Assim quem só mandou um "oi" não enche a lista de clientes.
 export default async function ClientesPage({ searchParams }: { searchParams: Promise<Params> }) {
-  await requireFeature("clientes");
+  const session = await requireFeature("clientes");
+  const canChat = canAccess(await getSessionFeatures(session), "whatsapp_suporte");
   const params = await searchParams;
   const contacts = params.tipo === "contatos";
   const q = params.q?.trim() ?? "";
@@ -134,7 +136,46 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
         }),
   ]);
 
-  const whatsappSales = contacts ? new Map<string, Date>() : await lastWhatsappSales(customers.map((c) => c.id));
+  const pageIds = customers.map((c) => c.id);
+  const [whatsappSales, openChats] = await Promise.all([
+    contacts ? new Map<string, Date>() : lastWhatsappSales(pageIds),
+    // Atendimento em aberto de cada cliente da página: o botão verde abre ele
+    // direto no Suporte (o Suporte confere se a pessoa pode ver essa conversa).
+    canChat
+      ? prisma.conversation.findMany({
+          where: { customerId: { in: pageIds }, status: { not: "RESOLVED" } },
+          select: { id: true, customerId: true },
+          orderBy: { lastMessageAt: "desc" },
+        })
+      : [],
+  ]);
+  const openChatOf = new Map<string, string>();
+  for (const chat of openChats) if (!openChatOf.has(chat.customerId)) openChatOf.set(chat.customerId, chat.id);
+
+  // Botão verde da lista: com acesso ao WhatsApp Suporte, conversa pelo CRM (a
+  // em aberto, ou uma Nova conversa já com o cliente); sem acesso, o WhatsApp
+  // de quem está usando.
+  const ChatButton = ({ customerId, phone }: { customerId: string; phone: string }) => {
+    const className =
+      "inline-flex items-center justify-center w-8 h-8 rounded-lg text-status-good hover:bg-status-good/10";
+    if (!canChat) {
+      return (
+        <a href={whatsappLink(phone)} target="_blank" rel="noopener noreferrer" className={className} title="Abrir WhatsApp">
+          <MessageCircle className="w-4 h-4" />
+        </a>
+      );
+    }
+    const chatId = openChatOf.get(customerId);
+    return (
+      <Link
+        href={chatId ? `/admin/whatsapp/suporte?c=${chatId}` : `/admin/whatsapp/suporte?novo=${customerId}`}
+        className={className}
+        title={chatId ? "Abrir a conversa no CRM" : "Nova conversa pelo CRM"}
+      >
+        <MessageCircle className="w-4 h-4" />
+      </Link>
+    );
+  };
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const hasFilters = Boolean(q || bairroFilter || recenciaFilter || faseFilter || recorrenciaFilter);
   const query = (overrides: Partial<Params>) => {
@@ -337,15 +378,7 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
                           >
                             <UserPlus className="w-3.5 h-3.5" /> Completar cadastro
                           </Link>
-                          <a
-                            href={whatsappLink(c.phone)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-status-good hover:bg-status-good/10"
-                            title="Abrir WhatsApp"
-                          >
-                            <MessageCircle className="w-4 h-4" />
-                          </a>
+                          <ChatButton customerId={c.id} phone={c.phone} />
                         </div>
                       </td>
                     </tr>
@@ -432,15 +465,7 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
                         )}
                       </td>
                       <td className="py-3 px-4 text-right">
-                        <a
-                          href={whatsappLink(c.phone)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-status-good hover:bg-status-good/10"
-                          title="Abrir WhatsApp"
-                        >
-                          <MessageCircle className="w-4 h-4" />
-                        </a>
+                        <ChatButton customerId={c.id} phone={c.phone} />
                       </td>
                     </tr>
                   );
