@@ -1,10 +1,9 @@
 import path from "node:path";
 import { existsSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import makeWASocket, {
   DisconnectReason,
   downloadMediaMessage,
-  fetchLatestBaileysVersion,
   fetchLatestWaWebVersion,
   getContentType,
   jidDecode,
@@ -265,29 +264,69 @@ function waLogLevel(value: string | undefined): string {
 // 1º: a versão que o WhatsApp Web está usando agora (web.whatsapp.com). Em
 //     01/12/2026 o WhatsApp passou a recusar a versão publicada pelo Baileys
 //     (2.3000.1043857760) e as duas linhas caíram com 405.
-// 2º: a versão publicada pelo Baileys no GitHub.
-// 3º: o padrão do pacote (sem `version`).
+// 2º: a última versão com que uma linha conectou (gravada no volume).
+// 3º: KNOWN_GOOD_VERSION, aceita pelo WhatsApp quando foi escrita.
+// NUNCA o padrão do pacote nem a versão "publicada" pelo Baileys no GitHub: em
+// 06/12/2026 a busca no WhatsApp Web falhou no Railway, o CRM caiu na versão do
+// pacote (2.3000.1043857760, recusada com 405) e as duas linhas pararam — e o
+// arquivo de versão do GitHub nem existe mais (404).
 // Guarda por 6 h (o WhatsApp atualiza sem aviso) e esquece na hora quando o
 // WhatsApp responde 405. Timeout obrigatório: sem ele (o padrão do axios é
 // esperar pra sempre), uma busca que pendura deixava a linha presa em "Conectando...".
+type WaVersion = [number, number, number];
 const VERSION_TTL_MS = 6 * 60 * 60_000;
-let cachedVersion: { version: [number, number, number]; at: number } | null = null;
-async function getBaileysVersion(): Promise<[number, number, number] | undefined> {
-  if (cachedVersion && Date.now() - cachedVersion.at < VERSION_TTL_MS) return cachedVersion.version;
-  const web = await fetchLatestWaWebVersion({ timeout: 5000 }).catch(() => null);
-  if (web?.isLatest) {
-    cachedVersion = { version: web.version as [number, number, number], at: Date.now() };
-    return cachedVersion.version;
-  }
+const KNOWN_GOOD_VERSION: WaVersion = [2, 3000, 1057616471]; // aceita em 06/12/2026
+const GOOD_VERSION_FILE = path.join(process.cwd(), ".wa-auth", "versao-ok.json");
+let cachedVersion: { version: WaVersion; at: number } | null = null;
+
+const versionLabel = (v: WaVersion) => v.join(".");
+
+async function readGoodVersion(): Promise<WaVersion | null> {
   try {
-    const { version, isLatest } = await fetchLatestBaileysVersion({ timeout: 5000 });
-    // Só guarda se veio mesmo da internet — o fallback do pacote não pode
-    // ficar fixo, a próxima tentativa busca de novo.
-    if (isLatest) cachedVersion = { version, at: Date.now() };
-    return version;
+    const saved = JSON.parse(await readFile(GOOD_VERSION_FILE, "utf8")) as { version?: unknown };
+    const v = saved.version;
+    return Array.isArray(v) && v.length === 3 && v.every((n) => Number.isInteger(n)) ? (v as WaVersion) : null;
   } catch {
-    return undefined;
+    return null;
   }
+}
+
+// Conectou: essa versão o WhatsApp aceita — serve de reserva se a busca falhar.
+async function saveGoodVersion(version: WaVersion): Promise<void> {
+  const current = await readGoodVersion();
+  if (current && current[2] >= version[2]) return;
+  await mkdir(path.dirname(GOOD_VERSION_FILE), { recursive: true });
+  await writeFile(GOOD_VERSION_FILE, JSON.stringify({ version, at: new Date().toISOString() }));
+}
+
+async function getBaileysVersion(): Promise<WaVersion> {
+  if (cachedVersion && Date.now() - cachedVersion.at < VERSION_TTL_MS) return cachedVersion.version;
+  // Duas tentativas. Sem User-Agent de navegador: com o do Chrome completo o
+  // web.whatsapp.com responde outra coisa e a versão não vem (testado 06/12/2026).
+  let motivo = "";
+  for (let i = 0; i < 2; i++) {
+    const web = await fetchLatestWaWebVersion({ timeout: 10_000 }).catch((err: Error) => ({
+      isLatest: false,
+      version: null,
+      error: err,
+    }));
+    if (web.isLatest && web.version) {
+      cachedVersion = { version: web.version as WaVersion, at: Date.now() };
+      console.log(`[wa-versao] usando ${versionLabel(cachedVersion.version)} (WhatsApp Web)`);
+      return cachedVersion.version;
+    }
+    motivo = (web.error as { message?: string } | undefined)?.message ?? "resposta sem a versão";
+  }
+  // Sem guardar no cache: a próxima tentativa de conexão busca de novo.
+  const saved = await readGoodVersion();
+  const useSaved = saved !== null && saved[2] > KNOWN_GOOD_VERSION[2];
+  const version = useSaved ? saved : KNOWN_GOOD_VERSION;
+  console.warn(
+    `[wa-versao] não consegui ler a versão do WhatsApp Web (${motivo}) — usando ${versionLabel(version)} (${
+      useSaved ? "última que conectou" : "fixa no código"
+    })`
+  );
+  return version;
 }
 
 // Mensagens que chegaram com a linha fora do ar: na volta, o WhatsApp entrega
@@ -352,8 +391,18 @@ function watchOfflineCatchUp(line: WhatsAppLineId, sock: WASocket): void {
 }
 
 // Quantas quedas seguidas antes de chegar a QR/conectado a gente tolera antes
-// de desistir e mostrar o motivo na tela (evita "Conectando..." infinito).
+// de mostrar o motivo na tela (evita "Conectando..." infinito). Linha nunca
+// pareada para aí; linha já pareada continua tentando sozinha, cada vez mais
+// espaçado (retryDelayMs) — antes ela parava de vez e só voltava quando alguém
+// clicava em Conectar.
 const MAX_FAILURES_BEFORE_READY = 5;
+const RETRY_FAST_MS = 3000;
+const RETRY_MAX_MS = 10 * 60_000;
+// 3 s nas primeiras; depois 1, 2, 4, 8 e 10 min.
+function retryDelayMs(failures: number): number {
+  if (failures < MAX_FAILURES_BEFORE_READY) return RETRY_FAST_MS;
+  return Math.min(60_000 * 2 ** (failures - MAX_FAILURES_BEFORE_READY), RETRY_MAX_MS);
+}
 // Rede de segurança: se uma tentativa ficar em "Conectando..." mais que isso
 // sem QR nem conexão, é abandonada (o próprio Baileys já desiste do socket em 20s).
 const CONNECT_WATCHDOG_MS = 60_000;
@@ -436,7 +485,23 @@ export async function startWhatsAppConnection(line: WhatsAppLineId, opts?: { man
 
   setTimeout(() => {
     if (isCurrent() && r.status === "connecting") {
-      abandonAttempt(line, "Tempo esgotado tentando conectar ao WhatsApp. Clique em Conectar pra tentar de novo.");
+      if (!hasPairedCredentials(line)) {
+        abandonAttempt(line, "Tempo esgotado tentando conectar ao WhatsApp. Clique em Conectar pra tentar de novo.");
+        return;
+      }
+      // Linha já pareada: tenta de novo sozinha (igual a uma queda).
+      r.failuresBeforeReady += 1;
+      const delay = retryDelayMs(r.failuresBeforeReady);
+      abandonAttempt(
+        line,
+        `Tempo esgotado tentando conectar ao WhatsApp. O CRM tenta de novo sozinho em ${
+          delay < 60_000 ? `${Math.round(delay / 1000)} s` : `${Math.round(delay / 60_000)} min`
+        } — ou clique em Conectar.`
+      );
+      const scheduledFrom = r.attempt;
+      setTimeout(() => {
+        if (r.attempt === scheduledFrom && r.status === "disconnected") void startWhatsAppConnection(line);
+      }, delay);
     }
   }, CONNECT_WATCHDOG_MS);
 
@@ -513,6 +578,9 @@ export async function startWhatsAppConnection(line: WhatsAppLineId, opts?: { man
         r.qr = null;
         r.starting = false;
         r.phoneNumber = sock.user?.id?.split(":")[0]?.split("@")[0] ?? null;
+        void saveGoodVersion(version).catch((err) =>
+          console.error("[wa-versao] erro ao guardar a versão que conectou:", err)
+        );
       }
 
       if (connection === "close") {
@@ -524,7 +592,8 @@ export async function startWhatsAppConnection(line: WhatsAppLineId, opts?: { man
         const error = lastDisconnect?.error as Boom | undefined;
         const statusCode = error?.output?.statusCode;
         console.warn(
-          `WhatsApp (${line}) fechou a conexão: código ${statusCode ?? "?"} — ${error?.message ?? "sem detalhe"}`
+          `WhatsApp (${line}) fechou a conexão: código ${statusCode ?? "?"} — ${error?.message ?? "sem detalhe"}` +
+            ` (versão ${versionLabel(version)})`
         );
 
         // Aparelho removido pelo celular: a credencial salva não serve mais, e
@@ -540,11 +609,17 @@ export async function startWhatsAppConnection(line: WhatsAppLineId, opts?: { man
         if (statusCode === 405) cachedVersion = null;
 
         if (!reachedReady) r.failuresBeforeReady += 1;
+        const delay = retryDelayMs(r.failuresBeforeReady);
         if (r.failuresBeforeReady >= MAX_FAILURES_BEFORE_READY) {
-          r.lastError = `O WhatsApp recusou a conexão ${r.failuresBeforeReady} vezes seguidas (código ${
-            statusCode ?? "desconhecido"
-          }). Clique em Conectar pra tentar de novo.`;
-          return;
+          const codigo = statusCode ?? "desconhecido";
+          // Nunca pareada (estava no QR): para e espera o Conectar.
+          if (!hasPairedCredentials(line)) {
+            r.lastError = `O WhatsApp recusou a conexão ${r.failuresBeforeReady} vezes seguidas (código ${codigo}). Clique em Conectar pra tentar de novo.`;
+            return;
+          }
+          r.lastError = `O WhatsApp recusou a conexão ${r.failuresBeforeReady} vezes seguidas (código ${codigo}). O CRM tenta de novo sozinho em ${Math.round(
+            delay / 60_000
+          )} min — ou clique em Conectar.`;
         }
 
         // Espera antes de tentar de novo — sem isso, se o WhatsApp ficar
@@ -553,7 +628,7 @@ export async function startWhatsAppConnection(line: WhatsAppLineId, opts?: { man
         const scheduledFrom = r.attempt;
         setTimeout(() => {
           if (r.attempt === scheduledFrom && r.status === "disconnected") void startWhatsAppConnection(line);
-        }, 3000);
+        }, delay);
       }
     });
 
