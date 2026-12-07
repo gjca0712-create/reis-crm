@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { closingKind } from "./closing";
-import { isRatingPrompt } from "./inbound";
-import { overdueConversations, withWaitingSince } from "./queue";
+import { RATING_PROMPT, isRatingPrompt } from "./inbound";
+import { overdueConversations, recentMessages, withWaitingSince } from "./queue";
 
 // Métricas de atendimento do WhatsApp (whatsapp/metricas/page.tsx) — só CEO e
 // Gerente (feature whatsapp_gestao). Tudo conta a partir da meia-noite no fuso
@@ -168,44 +168,58 @@ export type SupportMetrics = {
 // escreveu no primeiro dia já vinha esperando de antes (aí não conta).
 const LOOKBACK_MS = 7 * 86_400_000;
 
+// Texto acima disso nunca é "obrigado" (closingKind só olha até 60 letras):
+// não precisa vir do banco.
+const SHORT_TEXT_MAX = 200;
+
+// As mensagens do período (+ LOOKBACK_MS) só com o que a conta usa. Antes vinha
+// o texto inteiro de todas — no "30 dias" eram dezenas de milhares de
+// mensagens, e a tela demorava a abrir. Agora o texto só vem quando importa:
+// mensagem curta do cliente (pra reconhecer o "obrigado") e o pedido de
+// avaliação nosso (que não conta como resposta). O resto chega vazio.
+async function loadMetricMessages(from: Date): Promise<MetricMessage[]> {
+  const rows = await prisma.$queryRaw<Omit<MetricMessage, "originalBody">[]>`
+    SELECT m."conversationId", m.direction, m."mediaType", m."createdAt", m."senderId",
+      CASE
+        WHEN m.direction = 'IN' AND char_length(btrim(m.body)) <= ${SHORT_TEXT_MAX} THEN m.body
+        WHEN m.direction <> 'IN' AND COALESCE(m."originalBody", m.body) = ${RATING_PROMPT} THEN ${RATING_PROMPT}
+        ELSE ''
+      END AS body
+    FROM "Message" m
+    WHERE m."deletedAt" IS NULL
+      AND m."createdAt" >= (${from}::timestamptz AT TIME ZONE 'UTC')
+    ORDER BY m."conversationId", m."createdAt"`;
+  return rows.map((r) => ({ ...r, originalBody: null }));
+}
+
+// Conversas abertas com a última mensagem (quem falou por último). Em duas
+// consultas: o include do Prisma com take lia todas as mensagens de todas as
+// conversas abertas (mesmo problema que deixava o Suporte lento).
+async function loadOpenConversations() {
+  const open = await prisma.conversation.findMany({
+    where: { status: "OPEN" },
+    select: { id: true, status: true, assignedToId: true },
+  });
+  const last = await recentMessages(
+    open.map((c) => c.id),
+    1
+  );
+  return open.map((c) => ({ ...c, messages: last.get(c.id) ?? [] }));
+}
+
 export async function loadSupportMetrics(period: MetricsPeriod, now = new Date()): Promise<SupportMetrics> {
   const start = periodStart(period, now);
   const since = { gte: start };
 
   const [messages, newConversations, resolvedBy, transfersBy, ratingsBy, assignedBy, openConversations] =
     await Promise.all([
-      prisma.message.findMany({
-        where: { deletedAt: null, createdAt: { gte: new Date(start.getTime() - LOOKBACK_MS) } },
-        orderBy: [{ conversationId: "asc" }, { createdAt: "asc" }],
-        select: {
-          conversationId: true,
-          direction: true,
-          body: true,
-          originalBody: true,
-          mediaType: true,
-          createdAt: true,
-          senderId: true,
-        },
-      }),
+      loadMetricMessages(new Date(start.getTime() - LOOKBACK_MS)),
       prisma.conversation.count({ where: { createdAt: since } }),
       prisma.conversation.groupBy({ by: ["resolvedById"], where: { resolvedAt: since }, _count: { _all: true } }),
       prisma.conversationTransfer.groupBy({ by: ["byUserId"], where: { createdAt: since }, _count: { _all: true } }),
       prisma.rating.groupBy({ by: ["agentId"], where: { createdAt: since }, _avg: { score: true }, _count: { _all: true } }),
       prisma.conversation.groupBy({ by: ["assignedToId"], where: { status: "OPEN" }, _count: { _all: true } }),
-      prisma.conversation.findMany({
-        where: { status: "OPEN" },
-        select: {
-          id: true,
-          status: true,
-          assignedToId: true,
-          messages: {
-            where: { deletedAt: null },
-            orderBy: { createdAt: "desc" },
-            take: 1,
-            select: { direction: true, body: true, mediaType: true },
-          },
-        },
-      }),
+      loadOpenConversations(),
     ]);
 
   const inPeriod = (d: Date) => d.getTime() >= start.getTime();
