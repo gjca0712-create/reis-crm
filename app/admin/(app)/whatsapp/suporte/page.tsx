@@ -279,6 +279,7 @@ export default async function WhatsappSuportePage({
           customer: true,
           rating: true,
           resolvedBy: { select: { name: true } },
+          outcomeAgent: { select: { name: true } },
           assignedTo: { select: { id: true, name: true } },
           messages: { orderBy: { createdAt: "asc" }, include: { sender: { select: { name: true } } } },
           transfers: {
@@ -639,6 +640,7 @@ export default async function WhatsappSuportePage({
                 key={`resultado-${active.id}`}
                 value={active.outcome}
                 amount={active.outcomeValue === null ? null : Number(active.outcomeValue)}
+                saleBy={active.outcome === "VENDA" ? (active.outcomeAgent?.name ?? null) : null}
                 quote={
                   active.quoteStatus
                     ? {

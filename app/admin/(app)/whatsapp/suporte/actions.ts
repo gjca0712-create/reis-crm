@@ -489,10 +489,11 @@ export async function resolveConversation(conversationId: string) {
 // Os botões ficam embaixo do cabeçalho da conversa (OutcomePicker). Clicar no
 // que já está marcado desmarca (outcome null). Sem redirect: a tela só
 // atualiza (refreshSupport) e a resposta que estiver sendo digitada fica lá.
-// O crédito no relatório vai pro atendente da conversa — quem está com ela, ou
-// quem finalizou; no Financeiro, quem mandou pra lá —, não pra quem clicou: o
-// gerente corrigindo a marcação de um atendimento antigo não "rouba" a venda.
-// Conversa de ninguém: quem marcou.
+// A venda conta na hora em que é marcada (finalizar não muda nada) e fica no
+// nome de quem marcou. Exceções: no Financeiro, fica com quem mandou pra lá (o
+// Financeiro não vendeu); CEO/Gerente corrigindo a conversa de um atendente não
+// "rouba" a venda — fica com quem está com ela ou quem finalizou. Depois de
+// marcada, só quem está no nome dela ou CEO/Gerente desmarca ou troca.
 
 type ActionResult = { error?: string };
 
@@ -509,6 +510,8 @@ async function loadOutcomeTarget(session: SessionPayload, conversationId: string
       resolvedById: true,
       customerId: true,
       outcome: true,
+      outcomeAgentId: true,
+      outcomeAgent: { select: { name: true } },
       quoteStatus: true,
       quoteClosedAt: true,
       followUpAt: true,
@@ -606,13 +609,24 @@ export async function setConversationOutcome(
   const target = await loadOutcomeTarget(session, conversationId);
   if ("error" in target) return { error: target.error };
   const { conversation } = target;
+  const manager = canManageQueue(session.role);
+  // Venda marcada no nome de outra pessoa: ninguém além dela (ou CEO/Gerente)
+  // desmarca nem troca — senão quem pega a conversa depois apaga a venda.
+  const saleOwnerId = conversation.outcome === "VENDA" ? conversation.outcomeAgentId : null;
+  if (saleOwnerId && saleOwnerId !== session.userId && !manager) {
+    const owner = conversation.outcomeAgent?.name ?? "outro atendente";
+    return { error: `Essa venda está no nome de ${owner}. Só quem vendeu ou o gerente pode desmarcar ou trocar.` };
+  }
   const now = new Date();
-  const creditId = outcome
-    ? ((await sellerBeforeFinance(conversationId, conversation.sector)) ??
-      conversation.assignedToId ??
-      conversation.resolvedById ??
-      session.userId)
-    : null;
+  // Venda que continua venda (só o valor mudou): mantém o dono e o dia dela.
+  const keepSale = outcome === "VENDA" && saleOwnerId !== null;
+  const creditId = !outcome
+    ? null
+    : keepSale
+      ? saleOwnerId
+      : ((await sellerBeforeFinance(conversationId, conversation.sector)) ??
+        (manager ? (conversation.assignedToId ?? conversation.resolvedById) : null) ??
+        session.userId);
 
   await prisma.$transaction([
     prisma.conversation.update({
@@ -622,7 +636,7 @@ export async function setConversationOutcome(
           ? {
               outcome,
               outcomeAgent: { connect: { id: creditId } },
-              outcomeAt: now,
+              ...(keepSale ? {} : { outcomeAt: now }),
             }
           : { outcome: null, outcomeAgent: { disconnect: true }, outcomeAt: null }),
         ...quoteFieldsFor(conversation, outcome, now),

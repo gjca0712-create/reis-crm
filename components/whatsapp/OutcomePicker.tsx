@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useOptimistic, useState, useTransition } from "react";
+import { useEffect, useOptimistic, useRef, useState, useTransition } from "react";
 import {
   CONVERSATION_OUTCOMES,
   FOLLOW_UP_OPTIONS,
@@ -13,6 +13,8 @@ import {
 import { BAIRROS_PADRAO } from "@/lib/constants";
 
 type Result = { error?: string };
+
+const SALE_COLOR = CONVERSATION_OUTCOMES.find((o) => o.id === "VENDA")?.color;
 
 // O orçamento da conversa (quando ela foi marcada Orçamento alguma vez).
 export type PickerQuote = {
@@ -32,6 +34,7 @@ export type PickerQuote = {
 export function OutcomePicker({
   value,
   amount,
+  saleBy,
   quote,
   open,
   action,
@@ -44,6 +47,9 @@ export function OutcomePicker({
 }: {
   value: string | null;
   amount: number | null;
+  // Venda gravada: no nome de quem ela conta (aparece ao lado do valor, pra
+  // quem marcou ver que já entrou — sem precisar finalizar).
+  saleBy: string | null;
   quote: PickerQuote | null;
   // Cliente ainda sem nome ou bairro: em Venda e Orçamento aparece o lembrete
   // pra completar ali mesmo (não trava nada; "Agora não" esconde).
@@ -67,6 +73,10 @@ export function OutcomePicker({
   // Clicou em Venda: falta o valor antes de marcar.
   const [askingSale, setAskingSale] = useState(false);
   const [saleMoney, setSaleMoney] = useState("");
+  // Cancelar/Esc fecham o valor da venda sem marcar (o campo some e perde o foco).
+  const skipBlurSave = useRef(false);
+  // O atendente digitou no valor da venda (não é só o valor que veio do orçamento).
+  const saleTyped = useRef(false);
   // Valor novo vindo do servidor (outro atendente, ou o próprio depois de salvar).
   useEffect(() => setMoney(moneyInput(amount)), [amount]);
 
@@ -94,6 +104,8 @@ export function OutcomePicker({
     if (id === "VENDA") {
       // Orçamento → Venda: já vem com o valor do orçamento, pra conferir.
       setSaleMoney(moneyInput(amount));
+      saleTyped.current = false;
+      skipBlurSave.current = false;
       setAskingSale(true);
       setError(null);
       return;
@@ -105,6 +117,7 @@ export function OutcomePicker({
   }
 
   function confirmSale() {
+    if (pending) return;
     if (!saleMoney.trim()) {
       setError("Coloque o valor da venda.");
       return;
@@ -187,9 +200,27 @@ export function OutcomePicker({
                 autoFocus
                 inputMode="decimal"
                 value={saleMoney}
-                onChange={(e) => setSaleMoney(e.target.value)}
+                onChange={(e) => {
+                  saleTyped.current = true;
+                  setSaleMoney(e.target.value);
+                }}
+                // Digitou o valor e saiu do campo (foi responder, clicou em
+                // Resolvido...) sem clicar em "Marcar venda": marca do mesmo
+                // jeito — a venda não pode se perder por falta do clique. Só
+                // se digitou: o valor que já vem do orçamento não marca sozinho
+                // (clique em Venda por engano).
+                onBlur={() => {
+                  if (skipBlurSave.current) {
+                    skipBlurSave.current = false;
+                    return;
+                  }
+                  if (saleTyped.current && saleMoney.trim()) confirmSale();
+                }}
                 onKeyDown={(e) => {
-                  if (e.key === "Escape") setAskingSale(false);
+                  if (e.key === "Escape") {
+                    skipBlurSave.current = true;
+                    setAskingSale(false);
+                  }
                 }}
                 placeholder="0,00"
                 aria-label="Valor da venda"
@@ -197,16 +228,21 @@ export function OutcomePicker({
               />
             </span>
           </label>
+          {/* onMouseDown sem foco: o clique nos botões não tira o foco do
+              valor (senão o onBlur marcava antes do próprio clique). */}
           <button
             type="submit"
             disabled={pending}
+            onMouseDown={(e) => e.preventDefault()}
             className="rounded-full bg-wa-green px-3 py-1 font-medium text-wa-bg hover:brightness-110 disabled:opacity-60"
           >
             Marcar venda
           </button>
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
+              skipBlurSave.current = true;
               setAskingSale(false);
               setError(null);
             }}
@@ -240,6 +276,15 @@ export function OutcomePicker({
               />
             </span>
           </label>
+
+          {current === "VENDA" && value === "VENDA" && saleBy && (
+            <span className="text-wa-muted" title="Já conta nas Vendas pelo WhatsApp — não precisa finalizar">
+              <span style={{ color: SALE_COLOR }} aria-hidden>
+                ✓
+              </span>{" "}
+              Venda contada pra <span className="text-wa-text">{saleBy}</span>
+            </span>
+          )}
 
           {quoteNow?.status === "ABERTO" && (
             <>
