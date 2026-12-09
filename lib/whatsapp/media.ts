@@ -58,6 +58,10 @@ function extensionFor(mimetype: string, fileName?: string): string {
 // só o nome salvo, pra guardar em Message.mediaUrl.
 export async function saveMediaBuffer(buffer: Buffer, mimetype: string, fileName?: string): Promise<string> {
   await fs.mkdir(MEDIA_DIR, { recursive: true });
+  // Volume quase cheio: apaga os arquivos mais antigos antes (as chaves do
+  // WhatsApp ficam no mesmo volume). Import dinâmico: cleanup.ts importa este.
+  const { makeRoomFor } = await import("./cleanup");
+  await makeRoomFor(buffer.length);
   const diskName = `${crypto.randomUUID()}.${extensionFor(mimetype, fileName)}`;
   await fs.writeFile(path.join(MEDIA_DIR, diskName), buffer);
   return diskName;
