@@ -17,6 +17,7 @@ import { Card } from "@/components/ui/Card";
 import { StatTile } from "@/components/ui/StatTile";
 import { SalesByDayChart } from "@/components/whatsapp/SalesByDayChart";
 import { QuoteFunnelCard } from "@/components/whatsapp/OutcomeReport";
+import { PageAutoRefresh } from "@/components/layout/PageAutoRefresh";
 
 // Vendas pelo WhatsApp: quanto a equipe vendeu pelas conversas, quem mais
 // vende e os orçamentos (os do período e o dinheiro ainda em aberto). Só CEO e
@@ -95,6 +96,7 @@ export default async function VendasWhatsappPage({
 
   return (
     <div className="space-y-6">
+      <PageAutoRefresh />
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div>
           <h1 className="text-xl font-semibold text-ink-primary">Vendas pelo WhatsApp</h1>

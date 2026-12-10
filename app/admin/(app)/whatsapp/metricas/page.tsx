@@ -18,6 +18,7 @@ import { StatTile } from "@/components/ui/StatTile";
 import { OutcomeDayFilter } from "@/components/whatsapp/OutcomeDayFilter";
 import { OutcomeReport } from "@/components/whatsapp/OutcomeReport";
 import { loadOutcomeReport } from "@/lib/whatsapp/outcome-report";
+import { PageAutoRefresh } from "@/components/layout/PageAutoRefresh";
 
 // "2026-11-21" → "sexta-feira, 21/11". Meio-dia UTC + timeZone UTC: o dia não
 // escorrega por fuso.
@@ -52,6 +53,7 @@ export default async function MetricasAtendimentoPage({
 
   return (
     <div className="space-y-6">
+      <PageAutoRefresh />
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div>
           <h1 className="text-xl font-semibold text-ink-primary">Métricas de atendimento</h1>
