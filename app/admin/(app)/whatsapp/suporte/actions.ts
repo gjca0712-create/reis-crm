@@ -51,6 +51,7 @@ import {
   loadQueueViewer,
   parseQueueTab,
   parseQueueView,
+  defaultQueueView,
   queueBlockReason,
   seesWholeTeam,
   type QueueTab,
@@ -176,7 +177,7 @@ async function writeSupportFilters(filters: SupportFilters) {
 // Visão e filtros escolhidos na tela — a próxima da fila segue a mesma ordem.
 async function queuePrefs(viewer: QueueViewer) {
   const store = await cookies();
-  const view = parseQueueView(store.get(QUEUE_VIEW_COOKIE)?.value);
+  const view = parseQueueView(store.get(QUEUE_VIEW_COOKIE)?.value, defaultQueueView(viewer.role));
   const filters = effectiveSupportFilters(parseSupportFiltersCookie(store.get(SUPPORT_FILTERS_COOKIE)?.value), {
     canSeeFinished: canManageQueue(viewer.role),
     teamView: seesWholeTeam(viewer, view),

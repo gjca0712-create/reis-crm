@@ -29,8 +29,15 @@ export type QueueView = "mine" | "team";
 // pra sobreviver aos redirects das actions (responder, assumir, resolver).
 export const QUEUE_VIEW_COOKIE = "wa_suporte_visao";
 
-export function parseQueueView(value: string | undefined): QueueView {
-  return value === "team" ? "team" : "mine";
+// fallback: navegador que ainda não escolheu. CEO/Gerente abrem na Equipe — em
+// "Meus" eles só veem a fila e o que está com eles, e com a fila vazia a tela
+// ficava em branco ("o CEO não vê as conversas", 11/12/2026).
+export function parseQueueView(value: string | undefined, fallback: QueueView = "mine"): QueueView {
+  return value === "team" || value === "mine" ? value : fallback;
+}
+
+export function defaultQueueView(role: string): QueueView {
+  return canManageQueue(role) ? "team" : "mine";
 }
 
 export const QUEUE_SECTION_LABELS: Record<QueueSection, string> = {

@@ -19,6 +19,7 @@ import {
   overdueConversations,
   parseQueueTab,
   parseQueueView,
+  defaultQueueView,
   queueBlockReason,
   queueListWhere,
   recentMessages,
@@ -115,7 +116,7 @@ export default async function WhatsappSuportePage({
   const canManageQueue = managesQueue(session.role);
   const viewer = await loadQueueViewer(session);
   const cookieStore = await cookies();
-  const view = parseQueueView(cookieStore.get(QUEUE_VIEW_COOKIE)?.value);
+  const view = parseQueueView(cookieStore.get(QUEUE_VIEW_COOKIE)?.value, defaultQueueView(session.role));
   const tab = parseQueueTab(cookieStore.get(QUEUE_TAB_COOKIE)?.value);
   const teamView = seesWholeTeam(viewer, view);
 
