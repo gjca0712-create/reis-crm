@@ -38,6 +38,7 @@ import { WHATSAPP_LINE_IDS, type WhatsAppLineId } from "./lines";
 import { saveMediaBuffer, mediaCategoryFromMimetype, type MediaCategory } from "./media";
 import { quoteSnippet, type QuoteInfo } from "./quote";
 import { touchSupport } from "./live";
+import { classifySendError, type SendFailure } from "./send-failure";
 
 // Conexão "estilo WhatsApp Web" via Baileys (protocolo não-oficial). Isso NÃO é a
 // API oficial da Meta — aqui a gente pareia com um número real via QR code, como
@@ -731,9 +732,11 @@ export function isSendablePhone(phone: string): boolean {
 export type WaMessageRef = { id: string; remoteJid: string; captionId?: string };
 // ref pode faltar mesmo com sent=true (Baileys não devolveu a mensagem) — aí a
 // mensagem só não poderá ser apagada/editada pelo CRM.
-export type WaSendResult = { sent: boolean; ref: WaMessageRef | null };
+// failure: por que não saiu, quando dá pra saber (texto em send-failure.ts).
+export type WaSendResult = { sent: boolean; ref: WaMessageRef | null; failure?: SendFailure };
 
 const NOT_SENT: WaSendResult = { sent: false, ref: null };
+const NOT_SENT_OFFLINE: WaSendResult = { ...NOT_SENT, failure: { kind: "offline" } };
 
 function refOf(msg: WAMessage | undefined, jid: string): WaMessageRef | null {
   const id = msg?.key?.id;
@@ -830,16 +833,21 @@ async function sendToFirstWorking(
   jids: string[],
   content: AnyMessageContent,
   quote?: OutboundQuote
-): Promise<{ jid: string; sent: WAMessage | undefined } | null> {
+): Promise<{ jid: string; sent: WAMessage | undefined } | { failure: SendFailure }> {
+  let failure: SendFailure = { kind: "unknown" };
   for (const [i, jid] of jids.entries()) {
     try {
       return { jid, sent: await sock.sendMessage(jid, content, quote ? { quoted: quotedFor(jid, quote) } : undefined) };
     } catch (err) {
+      failure = classifySendError(err);
       const next = i < jids.length - 1 ? " — tentando pelo telefone" : "";
-      console.error(`Erro ao enviar via WhatsApp (${line}) para ${jid}${next}:`, err);
+      // Sem o número do cliente no log: só se foi pelo @lid ou pelo telefone.
+      console.error(
+        `[wa-falha-envio] (${line}) ${jid.endsWith("@lid") ? "@lid" : "telefone"}: ${failure.kind} ${failure.detail ?? ""}${next}`
+      );
     }
   }
-  return null;
+  return { failure };
 }
 
 export async function sendWhatsAppText(
@@ -850,7 +858,7 @@ export async function sendWhatsAppText(
   quote?: OutboundQuote
 ): Promise<WaSendResult> {
   const r = runtimeFor(line);
-  if (!r.socket || r.status !== "connected") return NOT_SENT;
+  if (!r.socket || r.status !== "connected") return NOT_SENT_OFFLINE;
 
   const jids = await recipientJids(r.socket, phone, lid);
   if (!jids.length) {
@@ -859,7 +867,7 @@ export async function sendWhatsAppText(
   }
 
   const result = await sendToFirstWorking(line, r.socket, jids, { text }, quote);
-  if (!result) return NOT_SENT;
+  if ("failure" in result) return { ...NOT_SENT, failure: result.failure };
   rememberSentMessage(line, result.sent);
   return { sent: true, ref: refOf(result.sent, result.jid) };
 }
@@ -882,7 +890,7 @@ export async function sendWhatsAppMedia(
   quote?: OutboundQuote
 ): Promise<WaSendResult> {
   const r = runtimeFor(line);
-  if (!r.socket || r.status !== "connected") return NOT_SENT;
+  if (!r.socket || r.status !== "connected") return NOT_SENT_OFFLINE;
   const sock = r.socket;
   const jids = await recipientJids(sock, phone, lid);
   if (!jids.length) {
@@ -906,7 +914,7 @@ export async function sendWhatsAppMedia(
 
   try {
     const result = await sendToFirstWorking(line, sock, jids, content, quote);
-    if (!result) return NOT_SENT;
+    if ("failure" in result) return { ...NOT_SENT, failure: result.failure };
     rememberSentMessage(line, result.sent); // já saiu, mesmo que a legenda falhe logo abaixo
 
     let caption: WAMessage | undefined;

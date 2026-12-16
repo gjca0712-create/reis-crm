@@ -6,6 +6,7 @@ import { checkWhatsAppNumber, isSendablePhone } from "./client";
 import { findCustomerByPhone, withPhoneLock } from "./inbound";
 import { isWhatsAppLineId, whatsappLineLabel } from "./lines";
 import { sendWhatsAppMessage } from "./send";
+import { sendFailureText } from "./send-failure";
 import { agentName, signAgentMessage } from "./signature";
 
 // Iniciar conversa pelo CRM. Até aqui conversa só nascia quando o cliente
@@ -99,7 +100,7 @@ export async function startConversationAs(
       signAgentMessage(await agentName(userId), body)
     );
     if (!result.sent) {
-      return { error: `A mensagem não saiu pela ${whatsappLineLabel(line)}. Confira a conexão acima e tente de novo.` };
+      return { error: sendFailureText(line, result.failure) };
     }
 
     // Só grava depois que a mensagem saiu — falhando, não fica cliente nem
