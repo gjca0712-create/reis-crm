@@ -4,7 +4,8 @@
 //
 // A cada 15 s confere o que está vencido (é só uma leitura no banco):
 // - botão "Atualizar agora": pede ao agente da loja uma sincronização
-//   (POST /sync-now), espera ele mandar e traz as vendas de hoje e ontem;
+//   (POST /sync-now), espera ele mandar e traz as vendas de hoje e ontem. Com
+//   alguém numa tela do ERP, o CRM faz esse pedido sozinho a cada 10 min;
 // - vendas de hoje e ontem: a cada 10 min (o agente manda a cada 60 min, ou na
 //   hora quando alguém pede);
 // - produtos: a cada 1 h (o agente manda o estoque no máximo 1x/h);
@@ -14,7 +15,7 @@
 // O que já foi feito fica na linha "alpha" do ErpSyncState (campo lastBatch),
 // então um restart do servidor continua de onde parou.
 import { prisma } from "@/lib/prisma";
-import { pendingSyncRequest } from "../sync-request";
+import { isErpBeingWatched, pendingSyncRequest, requestSync } from "../sync-request";
 import { ALPHA_ENV_VARS, AlphaError, alphaConfig, createAlphaClient, type AlphaClient } from "./client";
 import { diasAtras, importarProdutos, importarVendas } from "./importer";
 import { diaLoja } from "./map";
@@ -79,7 +80,12 @@ export async function rodadaAlpha(client: AlphaClient, agora = Date.now()): Prom
 
   try {
     // 1. Botão "Atualizar agora". Enquanto espera o agente, não começa rodada longa.
-    const pedido = await pendingSyncRequest();
+    let pedido = await pendingSyncRequest();
+    // Alguém olhando os números e faz 10 min do último pedido: pede sozinho.
+    if (!pedido && estado.temDados && isErpBeingWatched(agora) && agora - (estado.syncNowEm ?? 0) >= VENDAS_MS) {
+      await requestSync();
+      pedido = await pendingSyncRequest();
+    }
     if (pedido) {
       const chave = pedido.toISOString();
       if (estado.syncNowPedido !== chave) {

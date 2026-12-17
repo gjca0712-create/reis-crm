@@ -29,11 +29,17 @@ export const PROFISSAO_LABELS: Record<string, string> = {
   OUTRO: "Outro",
 };
 
+// Usuário excluído (Atendentes → Excluir) continua no banco com este role: sem
+// tela nenhuma e sem login, mas com o nome no histórico — vendas marcadas,
+// mensagens, métricas. Apagar a linha tiraria o crédito das vendas dele.
+export const DELETED_ROLE = "EXCLUIDO";
+
 export const ROLE_LABELS: Record<string, string> = {
   CEO: "CEO",
   GERENTE: "Gerente",
   VENDEDOR: "Vendedor",
   ATENDENTE: "Atendente",
+  [DELETED_ROLE]: "Usuário excluído",
 };
 
 export const FASE_OBRA_LABELS: Record<string, string> = {

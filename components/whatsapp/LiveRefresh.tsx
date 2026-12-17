@@ -56,17 +56,19 @@ export function LiveRefresh({
         const res = await fetch(url, { cache: "no-store" });
         if (res.ok) {
           const { v } = (await res.json()) as { v: string };
-          if (v !== seen.current) {
+          if (v !== seen.current || Date.now() - lastRefresh.current >= fallbackMs) {
             seen.current = v;
             refresh();
           }
+        } else if (res.status === 401) {
+          refresh(); // login vencido: vai pro login
         }
+        // Outro erro = servidor reiniciando: não recarrega (ver PageAutoRefresh).
       } catch {
         // sem internet por um instante: tenta de novo no próximo
       } finally {
         busy = false;
       }
-      if (Date.now() - lastRefresh.current >= fallbackMs) refresh();
     }
 
     void check();

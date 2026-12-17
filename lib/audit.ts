@@ -10,6 +10,7 @@ export type AuditAction =
   | "login.failure"
   | "user.create"
   | "user.update"
+  | "user.delete"
   | "user.password_reset"
   | "user.permissions_update"
   | "user.permissions_reset"
@@ -26,6 +27,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "login.failure": "Tentativa de login falhou",
   "user.create": "Usuário criado",
   "user.update": "Dados do usuário alterados",
+  "user.delete": "Usuário excluído",
   "user.password_reset": "Senha redefinida",
   "user.permissions_update": "Permissões personalizadas",
   "user.permissions_reset": "Permissões restauradas pro padrão",

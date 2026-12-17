@@ -114,6 +114,8 @@ function isFeature(value: unknown): value is Feature {
 // poderia se trancar pra fora da tela que devolve esse acesso) e ninguém além
 // do CEO recebe "atendentes", mesmo que tenha sido salvo por engano.
 export function resolveFeatures(role: Role, overrides: unknown): Feature[] {
+  // Usuário excluído (DELETED_ROLE): nenhuma tela, mesmo com lista salva.
+  if (!(role in ROLE_FEATURES)) return [];
   const base = Array.isArray(overrides) ? overrides.filter(isFeature) : defaultFeaturesFor(role);
 
   if (role === "CEO") {

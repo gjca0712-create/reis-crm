@@ -21,6 +21,22 @@ export async function pendingSyncRequest(): Promise<Date | null> {
   return isFreshSyncRequest(state?.requestedAt) ? state.requestedAt : null;
 }
 
+// Alguém está com uma tela do ERP aberta (Dashboard, Produtos, Vendas pelo
+// WhatsApp — elas se atualizam sozinhas e passam por getErpDataStatus). O agente
+// da loja só manda as vendas a cada 60 min; com gente olhando, alpha/loop.ts
+// pede antes. Em memória, no globalThis: a tela e o loop rodam em pacotes
+// diferentes do mesmo processo.
+const WATCHING_MS = 2 * 60_000;
+const g = globalThis as unknown as { __erpViewedAt?: number };
+
+export function noteErpViewed(): void {
+  g.__erpViewedAt = Date.now();
+}
+
+export function isErpBeingWatched(now = Date.now()): boolean {
+  return now - (g.__erpViewedAt ?? 0) < WATCHING_MS;
+}
+
 // Pedido já em aberto fica como está: quem clicou de novo espera a mesma rodada.
 export async function requestSync(): Promise<void> {
   await prisma.erpSyncState.updateMany({

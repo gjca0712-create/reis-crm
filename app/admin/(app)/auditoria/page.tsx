@@ -6,6 +6,7 @@ import { Card } from "@/components/ui/Card";
 
 const ACTION_STYLES: Record<string, string> = {
   "login.failure": "text-status-critical",
+  "user.delete": "text-status-critical",
   "user.password_reset": "text-gold-400",
   "user.permissions_update": "text-gold-400",
   "user.permissions_reset": "text-gold-400",
@@ -17,6 +18,10 @@ function summarize(action: string, details: unknown): string {
 
   if (action === "user.create") {
     return `Perfil: ${d.role ?? "—"}`;
+  }
+
+  if (action === "user.delete") {
+    return `${d.name ?? "—"} · perfil ${d.role ?? "—"} · ${d.conversas ?? 0} conversa(s) de volta pra fila`;
   }
 
   if (action === "user.update") {

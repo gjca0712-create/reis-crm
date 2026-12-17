@@ -1,5 +1,6 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { Prisma } from "@prisma/client";
@@ -9,8 +10,9 @@ import { requireCeo } from "@/lib/session";
 import { customizableFeaturesFor, defaultFeaturesFor, type Feature } from "@/lib/permissions";
 import { logAudit } from "@/lib/audit";
 import { clearLoginAttempts } from "@/lib/rateLimit";
-import type { Role } from "@/lib/constants";
+import { DELETED_ROLE, type Role } from "@/lib/constants";
 import { isSectorId } from "@/lib/whatsapp/sectors";
+import { refreshSupport } from "@/lib/whatsapp/live";
 
 function str(formData: FormData, key: string) {
   const v = formData.get(key);
@@ -18,6 +20,12 @@ function str(formData: FormData, key: string) {
 }
 
 const VALID_ROLES: Role[] = ["CEO", "GERENTE", "VENDEDOR", "ATENDENTE"];
+
+// Excluído (DELETED_ROLE) conta como inexistente: editar perfil ou senha dele
+// por uma tela aberta de antes devolveria o acesso.
+function findActiveUser(id: string) {
+  return prisma.user.findFirst({ where: { id, role: { not: DELETED_ROLE } } });
+}
 
 // Setor do WhatsApp Suporte (lib/whatsapp/sectors.ts); vazio/inválido = sem setor.
 function sectorFrom(formData: FormData): string | null {
@@ -94,7 +102,7 @@ export async function updatePermissions(formData: FormData) {
     throw new Error("Você não pode editar suas próprias permissões.");
   }
 
-  const user = await prisma.user.findUnique({ where: { id: userId } });
+  const user = await findActiveUser(userId);
   if (!user) throw new Error("Usuário não encontrado.");
   if (user.role === "CEO") {
     throw new Error("Permissões de outro CEO não podem ser restringidas por aqui.");
@@ -131,7 +139,7 @@ export async function resetPermissions(formData: FormData) {
     throw new Error("Você não pode editar suas próprias permissões.");
   }
 
-  const user = await prisma.user.findUnique({ where: { id: userId } });
+  const user = await findActiveUser(userId);
   if (!user) throw new Error("Usuário não encontrado.");
 
   await prisma.user.update({ where: { id: userId }, data: { featureOverrides: Prisma.JsonNull } });
@@ -163,7 +171,7 @@ export async function updateUserInfo(formData: FormData) {
   if (!userId) throw new Error("Usuário não informado.");
   if (!name || !email) throw new Error("Nome e e-mail são obrigatórios.");
 
-  const user = await prisma.user.findUnique({ where: { id: userId } });
+  const user = await findActiveUser(userId);
   if (!user) throw new Error("Usuário não encontrado.");
 
   const role: Role = VALID_ROLES.includes(roleInput as Role) ? (roleInput as Role) : (user.role as Role);
@@ -194,6 +202,50 @@ export async function updateUserInfo(formData: FormData) {
   revalidatePath("/admin/atendentes");
 }
 
+// Exclui um usuário: perde o acesso na hora (getSession confere no banco), some
+// das listas, e as conversas em aberto dele voltam pra fila. A linha continua no
+// banco (DELETED_ROLE) pro nome ficar no histórico e nas vendas que marcou. O
+// e-mail é liberado pra poder cadastrar de novo; o original fica na Auditoria.
+export type DeleteUserResult = { error: string } | undefined;
+
+export async function deleteUser(_prev: DeleteUserResult, formData: FormData): Promise<DeleteUserResult> {
+  const ceo = await requireCeo();
+
+  const userId = str(formData, "userId");
+  if (userId === ceo.userId) return { error: "Você não pode excluir o seu próprio usuário." };
+  const user = userId ? await findActiveUser(userId) : null;
+  if (!user) return { error: "Esse usuário não foi encontrado ou já foi excluído." };
+
+  const passwordHash = await hashPassword(randomUUID());
+  const [, released] = await prisma.$transaction([
+    prisma.user.update({
+      where: { id: user.id },
+      data: {
+        role: DELETED_ROLE,
+        email: `excluido-${user.id}@excluido.invalid`,
+        passwordHash,
+        sector: null,
+        featureOverrides: Prisma.JsonNull,
+      },
+    }),
+    prisma.conversation.updateMany({
+      where: { assignedToId: user.id, status: { not: "RESOLVED" } },
+      data: { assignedToId: null },
+    }),
+  ]);
+
+  await logAudit({
+    actor: ceo,
+    action: "user.delete",
+    targetId: user.id,
+    targetLabel: user.email,
+    details: { name: user.name, role: user.role, conversas: released.count },
+  });
+
+  refreshSupport();
+  revalidatePath("/admin/atendentes");
+}
+
 // Redefine a senha de um usuário (ex: ele esqueceu e não existe fluxo de "recuperar
 // senha" por e-mail nesse CRM). O valor da senha nunca entra no log de auditoria.
 export async function resetUserPassword(formData: FormData) {
@@ -207,7 +259,7 @@ export async function resetUserPassword(formData: FormData) {
     throw new Error("A senha precisa ter pelo menos 6 caracteres.");
   }
 
-  const user = await prisma.user.findUnique({ where: { id: userId } });
+  const user = await findActiveUser(userId);
   if (!user) throw new Error("Usuário não encontrado.");
 
   const passwordHash = await hashPassword(password);

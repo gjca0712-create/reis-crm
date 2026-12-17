@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { STORE_TIMEZONE, storeDayStart, type ErpPeriod } from "./period";
-import { isFreshSyncRequest } from "./sync-request";
+import { isFreshSyncRequest, noteErpViewed } from "./sync-request";
 
 // Consultas das telas Produtos/Dashboard em cima do espelho do ERP (models
 // Erp* em prisma/schema.prisma). Agregação no próprio Postgres (SQL), não em
@@ -43,6 +43,7 @@ export type ErpDataMode = "empty" | "demo" | "live";
 // "live" assim que o ERP real começou a mandar QUALQUER coisa (a sincronização
 // cria o ErpSyncState antes de gravar).
 export async function getErpDataStatus(): Promise<{ mode: ErpDataMode; lastSyncAt: Date | null; syncRequested: boolean }> {
+  noteErpViewed();
   const [state, demoSale, demoProduct, realSale, realProduct] = await Promise.all([
     prisma.erpSyncState.findUnique({ where: { id: "erp" } }),
     prisma.erpSale.findFirst({ where: { demo: true }, select: { id: true } }),

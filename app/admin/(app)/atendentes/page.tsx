@@ -2,16 +2,21 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireCeo } from "@/lib/session";
 import { formatDate } from "@/lib/format";
-import { ROLE_LABELS } from "@/lib/constants";
+import { DELETED_ROLE, ROLE_LABELS } from "@/lib/constants";
 import { sectorLabel } from "@/lib/whatsapp/sectors";
 import { Card } from "@/components/ui/Card";
+import { ExcluirUsuario } from "./ExcluirUsuario";
 import { NovoUsuarioForm } from "./NovoUsuarioForm";
 
 export default async function AtendentesPage() {
-  await requireCeo();
+  const ceo = await requireCeo();
 
   const [users, ratingStats] = await Promise.all([
-    prisma.user.findMany({ orderBy: { createdAt: "asc" } }),
+    prisma.user.findMany({
+      where: { role: { not: DELETED_ROLE } },
+      orderBy: { createdAt: "asc" },
+      include: { _count: { select: { assignedConversations: { where: { status: { not: "RESOLVED" } } } } } },
+    }),
     prisma.rating.groupBy({ by: ["agentId"], _avg: { score: true }, _count: { _all: true } }),
   ]);
 
@@ -30,12 +35,13 @@ export default async function AtendentesPage() {
             <thead>
               <tr className="text-left text-ink-muted border-b border-border bg-surface-raised/40">
                 <th className="font-medium py-3 px-5">Nome</th>
-                <th className="font-medium py-3 px-4">E-mail</th>
-                <th className="font-medium py-3 px-4">Perfil</th>
-                <th className="font-medium py-3 px-4">Setor</th>
-                <th className="font-medium py-3 px-4">Avaliação média</th>
-                <th className="font-medium py-3 px-4">Desde</th>
-                <th className="font-medium py-3 px-4">Permissões</th>
+                <th className="font-medium py-3 px-3">Perfil</th>
+                <th className="font-medium py-3 px-3">Avaliação média</th>
+                <th className="font-medium py-3 px-3">Desde</th>
+                <th className="font-medium py-3 px-3">Permissões</th>
+                <th className="font-medium py-3 px-3">
+                  <span className="sr-only">Excluir</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -43,21 +49,32 @@ export default async function AtendentesPage() {
                 const stats = statsByAgent.get(u.id);
                 return (
                   <tr key={u.id} className="border-b border-border/60 last:border-0">
-                    <td className="py-3 px-5 text-ink-primary font-medium">{u.name}</td>
-                    <td className="py-3 px-4 text-ink-secondary">{u.email}</td>
-                    <td className="py-3 px-4 text-ink-secondary">{ROLE_LABELS[u.role] ?? u.role}</td>
-                    <td className="py-3 px-4 text-ink-secondary">{u.sector ? sectorLabel(u.sector) : "—"}</td>
-                    <td className="py-3 px-4 text-ink-primary tabular-nums">
+                    <td className="py-3 px-5">
+                      <p className="text-ink-primary font-medium">{u.name}</p>
+                      <p className="text-xs text-ink-muted">{u.email}</p>
+                    </td>
+                    <td className="py-3 px-3 text-ink-secondary">
+                      {ROLE_LABELS[u.role] ?? u.role}
+                      {u.sector && <span className="text-ink-muted"> · {sectorLabel(u.sector)}</span>}
+                    </td>
+                    <td className="py-3 px-3 text-ink-primary tabular-nums">
                       {stats && stats._avg.score ? `${stats._avg.score.toFixed(1)} ★ (${stats._count._all})` : "—"}
                     </td>
-                    <td className="py-3 px-4 text-ink-muted tabular-nums">{formatDate(u.createdAt)}</td>
-                    <td className="py-3 px-4">
+                    <td className="py-3 px-3 text-ink-muted tabular-nums">{formatDate(u.createdAt)}</td>
+                    <td className="py-3 px-3">
                       {u.role === "CEO" ? (
                         <span className="text-ink-muted">—</span>
                       ) : (
                         <Link href={`/admin/atendentes/${u.id}`} className="text-gold-400 hover:underline">
                           {u.featureOverrides ? "Personalizado" : "Padrão do perfil"}
                         </Link>
+                      )}
+                    </td>
+                    <td className="py-3 px-3">
+                      {u.id === ceo.userId ? (
+                        <span className="text-ink-muted">Você</span>
+                      ) : (
+                        <ExcluirUsuario id={u.id} name={u.name} openConversations={u._count.assignedConversations} />
                       )}
                     </td>
                   </tr>

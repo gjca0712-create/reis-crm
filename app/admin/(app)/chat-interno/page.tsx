@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Users } from "lucide-react";
 import { requireSession } from "@/lib/session";
-import { ROLE_LABELS } from "@/lib/constants";
+import { DELETED_ROLE, ROLE_LABELS } from "@/lib/constants";
 import { formatDayLabel, formatListTime, formatTime } from "@/lib/format";
 import {
   GENERAL_CHANNEL,
@@ -10,7 +10,7 @@ import {
   resolveTeamChannel,
   teamChannelMessages,
 } from "@/lib/team-chat";
-import { AutoRefresh } from "@/components/whatsapp/AutoRefresh";
+import { PageAutoRefresh } from "@/components/layout/PageAutoRefresh";
 import { ReplyForm } from "@/components/whatsapp/ReplyForm";
 import { sendTeamChatMessage } from "./actions";
 
@@ -178,20 +178,26 @@ export default async function ChatInternoPage({ searchParams }: { searchParams: 
             </div>
           </div>
 
-          <ReplyForm
-            // Começa limpa ao trocar de conversa. Depois de enviar, a própria
-            // caixa se esvazia (sem remontar — perderia o cursor).
-            key={opened.channel}
-            action={sendTeamChatMessage.bind(null, target)}
-            placeholder={isGeneral ? "Mensagem para toda a equipe" : `Mensagem para ${opened.other!.name.split(" ")[0]}`}
-            allowAttachments={false}
-            pendingSlotId="chat-pending"
-          />
+          {opened.other?.role === DELETED_ROLE ? (
+            <p className="bg-wa-panel px-4 py-3 text-center text-sm text-wa-muted">
+              Esse usuário foi excluído e não recebe mais mensagens.
+            </p>
+          ) : (
+            <ReplyForm
+              // Começa limpa ao trocar de conversa. Depois de enviar, a própria
+              // caixa se esvazia (sem remontar — perderia o cursor).
+              key={opened.channel}
+              action={sendTeamChatMessage.bind(null, target)}
+              placeholder={isGeneral ? "Mensagem para toda a equipe" : `Mensagem para ${opened.other!.name.split(" ")[0]}`}
+              allowAttachments={false}
+              pendingSlotId="chat-pending"
+            />
+          )}
         </div>
       </div>
 
       {/* Mensagem nova de colega aparece sozinha, sem F5. */}
-      <AutoRefresh intervalMs={5000} />
+      <PageAutoRefresh intervalMs={5000} />
     </div>
   );
 }

@@ -15,7 +15,6 @@ import { lastPurchaseDate, lastWhatsappSales } from "@/lib/customers/purchases";
 import { getErpDataStatus, revenueSeries, salesSummary } from "@/lib/erp/queries";
 import { periodKeys, resolvePeriod } from "@/lib/erp/period";
 import { ErpDataBanner } from "@/components/erp/ErpDataBanner";
-import { PageAutoRefresh } from "@/components/layout/PageAutoRefresh";
 
 // Faturamento da loja: com o ERP ligado (dados reais, não a demonstração), a
 // receita, o gráfico por dia e as últimas vendas vêm do ERP — as vendas
@@ -101,7 +100,6 @@ export default async function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <PageAutoRefresh />
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
           <h1 className="text-xl font-semibold text-ink-primary">Dashboard</h1>

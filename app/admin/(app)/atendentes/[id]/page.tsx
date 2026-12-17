@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { requireCeo } from "@/lib/session";
-import { ROLE_LABELS, type Role } from "@/lib/constants";
+import { DELETED_ROLE, ROLE_LABELS, type Role } from "@/lib/constants";
 import { SECTORS } from "@/lib/whatsapp/sectors";
 import { customizableFeaturesFor, FEATURE_LABELS, defaultFeaturesFor, resolveFeatures } from "@/lib/permissions";
 import { Card } from "@/components/ui/Card";
@@ -17,7 +17,7 @@ export default async function EditarUsuarioPage({ params }: { params: Promise<{ 
   const { id } = await params;
 
   const user = await prisma.user.findUnique({ where: { id } });
-  if (!user) notFound();
+  if (!user || user.role === DELETED_ROLE) notFound();
 
   const isSelf = user.id === ceo.userId;
   const isCeo = user.role === "CEO";

@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { DELETED_ROLE } from "@/lib/constants";
 
 // Chat interno da equipe (/admin/chat-interno): um canal "geral" com todo
 // mundo e conversa privada entre duas pessoas. Canal privado =
@@ -32,6 +33,7 @@ export async function sendTeamMessage(
   if (body.length > TEAM_MESSAGE_MAX) return { error: `Mensagem muito longa (máximo ${TEAM_MESSAGE_MAX} letras).` };
   const resolved = await resolveTeamChannel(userId, target);
   if (!resolved) return { error: "Conversa inválida." };
+  if (resolved.other?.role === DELETED_ROLE) return { error: "Esse usuário foi excluído e não recebe mais mensagens." };
   await prisma.teamMessage.create({ data: { channel: resolved.channel, senderId: userId, body } });
   // Quem manda já leu tudo até aqui.
   await markTeamChannelRead(userId, resolved.channel);
@@ -118,7 +120,10 @@ export async function listTeamChannels(userId: string): Promise<TeamChannelItem[
       unread: unread.get(i.channel) ?? 0,
     };
   });
-  const [general, ...dms] = withData;
+  const [general, ...colleagueDms] = withData;
+  // Excluído só aparece pra quem já tinha conversa com ele (o histórico, e a
+  // não lida que senão ficaria contando pra sempre no menu).
+  const dms = colleagueDms.filter((i) => i.role !== DELETED_ROLE || i.last);
   dms.sort((a, b) => {
     if (a.last && b.last) return b.last.createdAt.getTime() - a.last.createdAt.getTime();
     if (a.last) return -1;
