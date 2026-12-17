@@ -33,6 +33,7 @@ import {
   isFollowUpDays,
   isQuoteLostReason,
   parseMoney,
+  quoteMade,
   type ConversationOutcome,
 } from "@/lib/whatsapp/outcome";
 import type { Prisma } from "@prisma/client";
@@ -495,6 +496,8 @@ export async function resolveConversation(conversationId: string) {
 // Financeiro não vendeu); CEO/Gerente corrigindo a conversa de um atendente não
 // "rouba" a venda — fica com quem está com ela ou quem finalizou. Depois de
 // marcada, só quem está no nome dela ou CEO/Gerente desmarca ou troca.
+// O orçamento é de quem fez (quotedBy/quotedAt): outro atendente pode vender em
+// cima dele, mas não desmarca nem passa pro próprio nome.
 
 type ActionResult = { error?: string };
 
@@ -513,8 +516,13 @@ async function loadOutcomeTarget(session: SessionPayload, conversationId: string
       outcome: true,
       outcomeAgentId: true,
       outcomeAgent: { select: { name: true } },
+      outcomeAt: true,
+      createdAt: true,
       quoteStatus: true,
       quoteClosedAt: true,
+      quotedAt: true,
+      quotedById: true,
+      quotedBy: { select: { name: true } },
       followUpAt: true,
     },
   });
@@ -531,11 +539,19 @@ async function loadOutcomeTarget(session: SessionPayload, conversationId: string
 // outra coisa desfaz o orçamento (foi marcado errado).
 function quoteFieldsFor(
   current: { quoteStatus: string | null; quoteClosedAt: Date | null; followUpAt: Date | null },
+  // O orçamento que a conversa já tinha (quem fez e quando), se tinha.
+  made: { at: Date; agentId: string | null } | null,
   next: ConversationOutcome | null,
+  creditId: string | null,
   now: Date
 ): Prisma.ConversationUpdateInput {
+  const ownedBy = (agentId: string | null, at: Date): Prisma.ConversationUpdateInput => ({
+    quotedAt: at,
+    ...(agentId ? { quotedBy: { connect: { id: agentId } } } : {}),
+  });
   if (next === "ORCAMENTO") {
     return {
+      ...ownedBy(made?.agentId ?? creditId, made?.at ?? now),
       quoteStatus: "ABERTO",
       quoteLostReason: null,
       quoteClosedAt: null,
@@ -546,8 +562,9 @@ function quoteFieldsFor(
     };
   }
   if (next === "VENDA") {
-    return current.quoteStatus
+    return made
       ? {
+          ...ownedBy(made.agentId, made.at),
           quoteStatus: "VENDIDO",
           quoteLostReason: null,
           quoteClosedAt: current.quoteStatus === "VENDIDO" ? current.quoteClosedAt : now,
@@ -559,6 +576,8 @@ function quoteFieldsFor(
     quoteStatus: null,
     quoteLostReason: null,
     quoteClosedAt: null,
+    quotedAt: null,
+    quotedBy: { disconnect: true },
     followUpAt: null,
     followUpCount: 0,
     outcomeValue: null,
@@ -618,14 +637,22 @@ export async function setConversationOutcome(
     const owner = conversation.outcomeAgent?.name ?? "outro atendente";
     return { error: `Essa venda está no nome de ${owner}. Só quem vendeu ou o gerente pode desmarcar ou trocar.` };
   }
+  const made = conversation.quoteStatus ? quoteMade(conversation) : null;
+  if (made?.agentId && made.agentId !== session.userId && !manager && (outcome === null || outcome === "INFORMACAO")) {
+    const owner = (conversation.quotedBy ?? conversation.outcomeAgent)?.name ?? "outro atendente";
+    return { error: `Esse orçamento é de ${owner}. Só quem fez ou o gerente pode desmarcar.` };
+  }
   const now = new Date();
   // Venda que continua venda (só o valor mudou): mantém o dono e o dia dela.
   const keepSale = outcome === "VENDA" && saleOwnerId !== null;
+  // Venda desfeita que volta a ser orçamento: volta pra quem fez, no dia dele.
+  const keepQuote = outcome === "ORCAMENTO" && made?.agentId ? made : null;
   const creditId = !outcome
     ? null
     : keepSale
       ? saleOwnerId
-      : ((await sellerBeforeFinance(conversationId, conversation.sector)) ??
+      : (keepQuote?.agentId ??
+        (await sellerBeforeFinance(conversationId, conversation.sector)) ??
         (manager ? (conversation.assignedToId ?? conversation.resolvedById) : null) ??
         session.userId);
 
@@ -637,10 +664,10 @@ export async function setConversationOutcome(
           ? {
               outcome,
               outcomeAgent: { connect: { id: creditId } },
-              ...(keepSale ? {} : { outcomeAt: now }),
+              ...(keepSale ? {} : { outcomeAt: keepQuote?.at ?? now }),
             }
           : { outcome: null, outcomeAgent: { disconnect: true }, outcomeAt: null }),
-        ...quoteFieldsFor(conversation, outcome, now),
+        ...quoteFieldsFor(conversation, made, outcome, creditId, now),
         ...(saleValue !== null ? { outcomeValue: saleValue } : {}),
       },
     }),
@@ -736,19 +763,28 @@ export async function setOutcomeValue(conversationId: string, raw: string): Prom
 }
 
 // --- Retornos de orçamento (aba Retornos do Suporte e a conversa) ---------------
-// Quem pode mexer: o atendente do orçamento, quem está com a conversa agora e
+// Quem pode mexer: quem fez o orçamento, quem está com a conversa agora e
 // CEO/Gerente. Vale também pra conversa já finalizada — o atendente não abre
 // ela de novo, mas o orçamento continua sendo dele.
 async function loadQuote(session: SessionPayload, conversationId: string) {
   const quote = await prisma.conversation.findUnique({
     where: { id: conversationId },
-    select: { quoteStatus: true, outcomeAgentId: true, assignedToId: true },
+    select: {
+      quoteStatus: true,
+      quotedAt: true,
+      quotedById: true,
+      outcomeAt: true,
+      outcomeAgentId: true,
+      createdAt: true,
+      assignedToId: true,
+    },
   });
   if (!quote?.quoteStatus) return { error: "Esse orçamento não existe mais." } as const;
+  const made = quoteMade(quote);
   const allowed =
-    canManageQueue(session.role) || quote.outcomeAgentId === session.userId || quote.assignedToId === session.userId;
+    canManageQueue(session.role) || made.agentId === session.userId || quote.assignedToId === session.userId;
   if (!allowed) return { error: "Esse orçamento é de outro atendente." } as const;
-  return { quote } as const;
+  return { quote, made } as const;
 }
 
 // "Adiar" / "Retornar em": o próximo retorno, N dias pra frente (8h da loja).
@@ -760,6 +796,21 @@ export async function snoozeQuote(conversationId: string, days: number): Promise
   if (target.quote.quoteStatus !== "ABERTO") return { error: "Esse orçamento já foi fechado." };
 
   await prisma.conversation.update({ where: { id: conversationId }, data: { followUpAt: followUpDate(days) } });
+  refreshSupport();
+  return {};
+}
+
+// O valor do orçamento em aberto ("" apaga), pela tela Orçamentos: vale também
+// pra conversa já finalizada.
+export async function setQuoteValue(conversationId: string, raw: string): Promise<ActionResult> {
+  const session = await requireFeature("whatsapp_suporte");
+  const value = parseMoney(raw);
+  if (value === undefined) return { error: "Valor inválido — ex.: 1.250,00" };
+  const target = await loadQuote(session, conversationId);
+  if ("error" in target) return { error: target.error };
+  if (target.quote.quoteStatus !== "ABERTO") return { error: "Esse orçamento já foi fechado." };
+
+  await prisma.conversation.update({ where: { id: conversationId }, data: { outcomeValue: value } });
   refreshSupport();
   return {};
 }
@@ -783,6 +834,8 @@ export async function closeQuote(
   }
   const target = await loadQuote(session, conversationId);
   if ("error" in target) return { error: target.error };
+  // Tela aberta desde antes: já marcaram a venda na conversa, não pode se perder.
+  if (target.quote.quoteStatus === "VENDIDO") return { error: "Esse orçamento já virou venda." };
   const now = new Date();
 
   await prisma.conversation.update({
@@ -790,6 +843,9 @@ export async function closeQuote(
     data:
       result === "VENDIDO"
         ? {
+            // O dia do resultado passa a ser o da venda: guarda o do orçamento.
+            quotedAt: target.made.at,
+            quotedById: target.made.agentId,
             outcome: "VENDA",
             outcomeAt: now,
             outcomeValue: saleValue,
@@ -816,6 +872,7 @@ export async function reopenQuote(conversationId: string): Promise<ActionResult>
   const session = await requireFeature("whatsapp_suporte");
   const target = await loadQuote(session, conversationId);
   if ("error" in target) return { error: target.error };
+  if (target.quote.quoteStatus === "VENDIDO") return { error: "Esse orçamento já virou venda." };
 
   await prisma.conversation.update({
     where: { id: conversationId },

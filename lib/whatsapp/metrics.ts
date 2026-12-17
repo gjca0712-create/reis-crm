@@ -60,6 +60,7 @@ export function storeDayRange(day: string): { start: Date; end: Date } {
 
 export type MetricMessage = {
   conversationId: string;
+  customerId: string;
   direction: string;
   body: string;
   originalBody: string | null;
@@ -137,7 +138,8 @@ export const PHONE_AGENT = "celular";
 export type AgentMetrics = {
   id: string; // id do usuário ou PHONE_AGENT
   name: string;
-  conversations: number; // clientes atendidos (conversas com resposta dele no período)
+  customers: number; // clientes diferentes que receberam resposta dele no período
+  conversations: number; // atendimentos (o mesmo cliente pode ter mais de um)
   sent: number;
   resolved: number;
   medianResponseMs: number | null;
@@ -152,7 +154,7 @@ export type SupportMetrics = {
   waitingNow: number;
   assignedNow: number;
   overdueNow: number;
-  conversationsServed: number;
+  customersServed: number;
   newConversations: number;
   resolved: number;
   received: number;
@@ -179,13 +181,14 @@ const SHORT_TEXT_MAX = 200;
 // avaliação nosso (que não conta como resposta). O resto chega vazio.
 async function loadMetricMessages(from: Date): Promise<MetricMessage[]> {
   const rows = await prisma.$queryRaw<Omit<MetricMessage, "originalBody">[]>`
-    SELECT m."conversationId", m.direction, m."mediaType", m."createdAt", m."senderId",
+    SELECT m."conversationId", c."customerId", m.direction, m."mediaType", m."createdAt", m."senderId",
       CASE
         WHEN m.direction = 'IN' AND char_length(btrim(m.body)) <= ${SHORT_TEXT_MAX} THEN m.body
         WHEN m.direction <> 'IN' AND COALESCE(m."originalBody", m.body) = ${RATING_PROMPT} THEN ${RATING_PROMPT}
         ELSE ''
       END AS body
     FROM "Message" m
+    JOIN "Conversation" c ON c.id = m."conversationId"
     WHERE m."deletedAt" IS NULL
       AND m."createdAt" >= (${from}::timestamptz AT TIME ZONE 'UTC')
     ORDER BY m."conversationId", m."createdAt"`;
@@ -230,7 +233,7 @@ export async function loadSupportMetrics(period: MetricsPeriod, now = new Date()
   let sent = 0;
   const served = new Set<string>();
   const sentBy = new Map<string, number>();
-  const servedBy = new Map<string, Set<string>>();
+  const servedBy = new Map<string, { customers: Set<string>; conversations: Set<string> }>();
   for (const m of messages) {
     if (!inPeriod(m.createdAt)) continue;
     if (m.direction === "IN") {
@@ -239,11 +242,12 @@ export async function loadSupportMetrics(period: MetricsPeriod, now = new Date()
     }
     if (isRatingPrompt(m)) continue;
     sent++;
-    served.add(m.conversationId);
+    served.add(m.customerId);
     const key = agentKey(m.senderId);
     sentBy.set(key, (sentBy.get(key) ?? 0) + 1);
-    if (!servedBy.has(key)) servedBy.set(key, new Set());
-    servedBy.get(key)!.add(m.conversationId);
+    if (!servedBy.has(key)) servedBy.set(key, { customers: new Set(), conversations: new Set() });
+    servedBy.get(key)!.customers.add(m.customerId);
+    servedBy.get(key)!.conversations.add(m.conversationId);
   }
 
   // Tempo de resposta: só as esperas que começaram no período e foram respondidas.
@@ -281,7 +285,8 @@ export async function loadSupportMetrics(period: MetricsPeriod, now = new Date()
       return {
         id,
         name: id === PHONE_AGENT ? "Pelo celular" : names.get(id)!,
-        conversations: servedBy.get(id)?.size ?? 0,
+        customers: servedBy.get(id)?.customers.size ?? 0,
+        conversations: servedBy.get(id)?.conversations.size ?? 0,
         sent: sentBy.get(id) ?? 0,
         resolved: id === PHONE_AGENT ? 0 : (resolvedMap.get(id) ?? 0),
         medianResponseMs: median(waitsBy.get(id) ?? []),
@@ -296,6 +301,7 @@ export async function loadSupportMetrics(period: MetricsPeriod, now = new Date()
     .sort(
       (a, b) =>
         Number(a.id === PHONE_AGENT) - Number(b.id === PHONE_AGENT) ||
+        b.customers - a.customers ||
         b.conversations - a.conversations ||
         b.sent - a.sent ||
         b.resolved - a.resolved
@@ -310,7 +316,7 @@ export async function loadSupportMetrics(period: MetricsPeriod, now = new Date()
     waitingNow: openConversations.filter((c) => !c.assignedToId).length,
     assignedNow: openConversations.filter((c) => c.assignedToId).length,
     overdueNow: overdueConversations(await withWaitingSince(openConversations), now).length,
-    conversationsServed: served.size,
+    customersServed: served.size,
     newConversations,
     resolved: resolvedBy.reduce((s, r) => s + r._count._all, 0),
     received,

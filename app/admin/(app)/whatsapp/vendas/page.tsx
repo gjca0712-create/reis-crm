@@ -17,7 +17,6 @@ import { Card } from "@/components/ui/Card";
 import { StatTile } from "@/components/ui/StatTile";
 import { SalesByDayChart } from "@/components/whatsapp/SalesByDayChart";
 import { QuoteFunnelCard } from "@/components/whatsapp/OutcomeReport";
-import { PageAutoRefresh } from "@/components/layout/PageAutoRefresh";
 
 // Vendas pelo WhatsApp: quanto a equipe vendeu pelas conversas, quem mais
 // vende e os orçamentos (os do período e o dinheiro ainda em aberto). Só CEO e
@@ -96,7 +95,6 @@ export default async function VendasWhatsappPage({
 
   return (
     <div className="space-y-6">
-      <PageAutoRefresh />
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div>
           <h1 className="text-xl font-semibold text-ink-primary">Vendas pelo WhatsApp</h1>
@@ -230,8 +228,9 @@ export default async function VendasWhatsappPage({
         <p>
           <strong className="font-medium text-ink-secondary">De onde vêm os números:</strong> do resultado que o
           atendente marca na conversa do WhatsApp Suporte (Venda com o valor, ou Orçamento). A venda conta no dia em
-          que foi marcada e fica com o atendente da conversa; se a conversa foi pro Financeiro, fica com quem mandou
-          pra lá. São os mesmos números das Métricas de atendimento.
+          que foi marcada, no nome de quem marcou; se a conversa foi pro Financeiro, fica com quem mandou pra lá. O
+          orçamento conta no dia em que foi feito, pra quem fez, mesmo que outro atendente venda depois. São os mesmos
+          números das Métricas de atendimento.
         </p>
         <p>
           <strong className="font-medium text-ink-secondary">Conversão:</strong> vendas ÷ atendimentos em que o
@@ -239,8 +238,8 @@ export default async function VendasWhatsappPage({
         </p>
         <p>
           <strong className="font-medium text-ink-secondary">Orçamentos em aberto:</strong> todos os que ainda não
-          viraram venda nem foram dados como perdidos, de qualquer data — o retorno de cada um fica na aba Retornos
-          do Suporte.
+          viraram venda nem foram dados como perdidos, de qualquer data — o retorno de cada um fica na tela
+          Orçamentos.
         </p>
         {storeShare !== null && (
           <p>
@@ -454,7 +453,11 @@ function OpenQuotesCard({
           </ul>
           {open.count > open.top.length && (
             <p className="mt-2 text-xs text-ink-muted">
-              Mais {open.count - open.top.length} na aba Retornos do WhatsApp Suporte.
+              Mais {open.count - open.top.length} na tela{" "}
+              <Link href="/admin/whatsapp/orcamentos?situacao=abertos" className="text-gold-400 hover:underline">
+                Orçamentos
+              </Link>
+              .
             </p>
           )}
         </>

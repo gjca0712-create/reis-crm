@@ -124,6 +124,7 @@ export function OutcomeReport({
   scope?: string;
 }) {
   const { total, marked, unmarked, inProgress } = report;
+  const results = outcomeTotal(total);
   const summaryHover = useHoverTip();
   const agentHover = useHoverTip();
   const maxAgent = Math.max(...report.agents.map((a) => outcomeTotal(a.counts) + a.unmarked), 1);
@@ -139,7 +140,7 @@ export function OutcomeReport({
             </div>
             <div className="text-2xl font-semibold text-ink-primary tabular-nums">{total[o.id]}</div>
             <div className="text-xs text-ink-muted mt-1">
-              {marked ? `${pct(total[o.id], marked)}% dos marcados` : "Nenhum marcado"}
+              {results ? `${pct(total[o.id], results)}% dos resultados` : "Nenhum marcado"}
               {o.id !== "INFORMACAO" && report.value[o.id] > 0 && (
                 <span className="text-ink-secondary"> · {formatCurrency(report.value[o.id])}</span>
               )}
@@ -162,6 +163,138 @@ export function OutcomeReport({
         </div>
       </div>
 
+      <div className="rounded-2xl border border-border bg-surface overflow-hidden">
+        <div className="px-5 pt-5 pb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+          <div>
+            <h3 className="text-sm font-semibold text-ink-primary">Resultado por atendente</h3>
+            <p className="text-xs text-ink-muted mt-0.5">Vendas, orçamentos e informações de cada um {scope}</p>
+          </div>
+          <Legend withUnmarked />
+        </div>
+        <div ref={agentHover.box} className="relative overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-ink-muted border-y border-border bg-surface-raised/40 whitespace-nowrap">
+                <th className="font-medium py-3 px-5">Atendente</th>
+                <th className="font-medium py-3 px-4 min-w-[200px]">Resultados</th>
+                {CONVERSATION_OUTCOMES.map((o) => (
+                  <th key={o.id} className="font-medium py-3 px-4 text-right">
+                    {o.plural}
+                  </th>
+                ))}
+                <th className="font-medium py-3 px-4 text-right">Sem marcação</th>
+                <th className="font-medium py-3 px-4 text-right" title="Vendas ÷ atendimentos que ele marcou">
+                  % de venda
+                </th>
+                <th className="font-medium py-3 px-4 text-right">R$ vendido</th>
+                <th className="font-medium py-3 px-4 text-right" title="Orçamentos dele que viraram venda">
+                  Orçamento → venda
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.agents.map((a, i) => {
+                const agentResults = outcomeTotal(a.counts);
+                return (
+                  <tr key={a.id} className="border-b border-border/60 last:border-0">
+                    <td className="py-3 px-5 whitespace-nowrap">
+                      <span className="inline-block w-5 text-ink-muted tabular-nums">{i + 1}.</span>
+                      <span className="text-ink-primary font-medium">{a.name}</span>
+                      {a.inProgress > 0 && (
+                        <span className="block pl-5 text-xs text-ink-muted">{a.inProgress} em andamento</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4">
+                      <StackedBar
+                        hover={agentHover}
+                        width={((agentResults + a.unmarked) / maxAgent) * 100}
+                        segments={[
+                          ...CONVERSATION_OUTCOMES.map((o) => ({
+                            key: o.id,
+                            value: a.counts[o.id],
+                            color: o.color,
+                            tip: `${a.name} · ${o.plural}: ${a.counts[o.id]}`,
+                          })),
+                          {
+                            key: "sem",
+                            value: a.unmarked,
+                            color: UNMARKED_COLOR,
+                            tip: `${a.name} · Sem marcação: ${a.unmarked}`,
+                          },
+                        ]}
+                      />
+                    </td>
+                    {CONVERSATION_OUTCOMES.map((o) => (
+                      <td
+                        key={o.id}
+                        className={`py-3 px-4 text-right tabular-nums ${
+                          o.id === "VENDA" ? "text-ink-primary font-semibold" : "text-ink-secondary"
+                        }`}
+                      >
+                        {a.counts[o.id]}
+                      </td>
+                    ))}
+                    <td className="py-3 px-4 text-right tabular-nums text-ink-secondary">{a.unmarked}</td>
+                    <td className="py-3 px-4 text-right tabular-nums text-ink-secondary">
+                      {a.marked ? `${pct(a.counts.VENDA, a.marked)}%` : "—"}
+                    </td>
+                    <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap text-ink-primary">
+                      {a.soldValue > 0 ? formatCurrency(a.soldValue) : <span className="text-ink-muted">—</span>}
+                      {a.salesWithoutValue > 0 && (
+                        <span className="block text-xs text-status-warning">
+                          + {a.salesWithoutValue} sem valor
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap text-ink-secondary">
+                      {a.counts.ORCAMENTO ? (
+                        <>
+                          {a.quotesWon} de {a.counts.ORCAMENTO}{" "}
+                          <span className="text-ink-primary font-medium">
+                            ({pct(a.quotesWon, a.counts.ORCAMENTO)}%)
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-ink-muted">—</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+              {report.agents.length === 0 && (
+                <tr>
+                  <td colSpan={9} className="py-8 text-center text-ink-muted">
+                    Nenhum atendimento com atendente {scope}.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+            {report.agents.length > 1 && (
+              <tfoot>
+                <tr className="border-t border-border bg-surface-raised/40 font-medium text-ink-primary">
+                  <td className="py-3 px-5">Total</td>
+                  <td className="py-3 px-4" />
+                  {CONVERSATION_OUTCOMES.map((o) => (
+                    <td key={o.id} className="py-3 px-4 text-right tabular-nums">
+                      {total[o.id]}
+                    </td>
+                  ))}
+                  <td className="py-3 px-4 text-right tabular-nums">{unmarked}</td>
+                  <td className="py-3 px-4 text-right tabular-nums">{marked ? `${pct(total.VENDA, marked)}%` : "—"}</td>
+                  <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap">
+                    {report.value.VENDA > 0 ? formatCurrency(report.value.VENDA) : "—"}
+                  </td>
+                  <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap">
+                    {report.quotes.made ? `${report.quotes.won} de ${report.quotes.made}` : "—"}
+                  </td>
+                </tr>
+              </tfoot>
+            )}
+          </table>
+          {agentHover.node}
+        </div>
+      </div>
+
       <div className="rounded-2xl border border-border bg-surface p-5 space-y-5">
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -178,7 +311,7 @@ export function OutcomeReport({
                 key: o.id,
                 value: total[o.id],
                 color: o.color,
-                tip: `${o.plural}: ${total[o.id]} (${pct(total[o.id], marked)}%)`,
+                tip: `${o.plural}: ${total[o.id]} (${pct(total[o.id], results)}%)`,
               }))}
             />
             {summaryHover.node}
@@ -187,7 +320,7 @@ export function OutcomeReport({
             {CONVERSATION_OUTCOMES.map((o) => (
               <span key={o.id} className="inline-flex items-center gap-1.5">
                 <Dot color={o.color} /> {o.label}{" "}
-                <span className="text-ink-primary font-medium tabular-nums">{pct(total[o.id], marked)}%</span>
+                <span className="text-ink-primary font-medium tabular-nums">{pct(total[o.id], results)}%</span>
               </span>
             ))}
           </div>
@@ -257,115 +390,6 @@ export function OutcomeReport({
       {report.salesWithoutValue.length > 0 && <SalesWithoutValueCard sales={report.salesWithoutValue} />}
 
       <QuoteFunnelCard quotes={report.quotes} scope={scope} />
-
-      <div className="rounded-2xl border border-border bg-surface overflow-hidden">
-        <div className="px-5 pt-5 pb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
-          <div>
-            <h3 className="text-sm font-semibold text-ink-primary">Resultado por atendente</h3>
-            <p className="text-xs text-ink-muted mt-0.5">Ordenado por vendas</p>
-          </div>
-          <Legend withUnmarked />
-        </div>
-        <div ref={agentHover.box} className="relative overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-ink-muted border-y border-border bg-surface-raised/40 whitespace-nowrap">
-                <th className="font-medium py-3 px-5">Atendente</th>
-                <th className="font-medium py-3 px-4 min-w-[200px]">Resultados</th>
-                {CONVERSATION_OUTCOMES.map((o) => (
-                  <th key={o.id} className="font-medium py-3 px-4 text-right">
-                    {o.plural}
-                  </th>
-                ))}
-                <th className="font-medium py-3 px-4 text-right">Sem marcação</th>
-                <th className="font-medium py-3 px-4 text-right" title="Vendas ÷ atendimentos marcados">
-                  % de venda
-                </th>
-                <th className="font-medium py-3 px-4 text-right">R$ vendido</th>
-                <th className="font-medium py-3 px-4 text-right" title="Orçamentos dele que viraram venda">
-                  Orçamento → venda
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {report.agents.map((a, i) => {
-                const agentMarked = outcomeTotal(a.counts);
-                return (
-                  <tr key={a.id} className="border-b border-border/60 last:border-0">
-                    <td className="py-3 px-5 whitespace-nowrap">
-                      <span className="inline-block w-5 text-ink-muted tabular-nums">{i + 1}.</span>
-                      <span className="text-ink-primary font-medium">{a.name}</span>
-                      {a.inProgress > 0 && (
-                        <span className="block pl-5 text-xs text-ink-muted">{a.inProgress} em andamento</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4">
-                      <StackedBar
-                        hover={agentHover}
-                        width={((agentMarked + a.unmarked) / maxAgent) * 100}
-                        segments={[
-                          ...CONVERSATION_OUTCOMES.map((o) => ({
-                            key: o.id,
-                            value: a.counts[o.id],
-                            color: o.color,
-                            tip: `${a.name} · ${o.plural}: ${a.counts[o.id]}`,
-                          })),
-                          {
-                            key: "sem",
-                            value: a.unmarked,
-                            color: UNMARKED_COLOR,
-                            tip: `${a.name} · Sem marcação: ${a.unmarked}`,
-                          },
-                        ]}
-                      />
-                    </td>
-                    {CONVERSATION_OUTCOMES.map((o) => (
-                      <td
-                        key={o.id}
-                        className={`py-3 px-4 text-right tabular-nums ${
-                          o.id === "VENDA" ? "text-ink-primary font-semibold" : "text-ink-secondary"
-                        }`}
-                      >
-                        {a.counts[o.id]}
-                      </td>
-                    ))}
-                    <td className="py-3 px-4 text-right tabular-nums text-ink-secondary">{a.unmarked}</td>
-                    <td className="py-3 px-4 text-right tabular-nums text-ink-secondary">
-                      {agentMarked ? `${pct(a.counts.VENDA, agentMarked)}%` : "—"}
-                    </td>
-                    <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap text-ink-primary">
-                      {a.soldValue > 0 ? formatCurrency(a.soldValue) : <span className="text-ink-muted">—</span>}
-                      {a.salesWithoutValue > 0 && (
-                        <span className="block text-xs text-status-warning">
-                          + {a.salesWithoutValue} sem valor
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap text-ink-secondary">
-                      {a.quotes ? (
-                        <>
-                          {a.quotesWon} de {a.quotes}{" "}
-                          <span className="text-ink-primary font-medium">({pct(a.quotesWon, a.quotes)}%)</span>
-                        </>
-                      ) : (
-                        <span className="text-ink-muted">—</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-              {report.agents.length === 0 && (
-                <tr>
-                  <td colSpan={9} className="py-8 text-center text-ink-muted">
-                    Nenhum atendimento com atendente {scope}.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-          {agentHover.node}
-        </div>
-      </div>
     </div>
   );
 }

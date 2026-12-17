@@ -49,6 +49,19 @@ export function isQuoteStatus(value: unknown): value is QuoteStatus {
   return QUOTE_STATUSES.some((s) => s.id === value);
 }
 
+// Quem fez o orçamento e quando: é nesse nome e nesse dia que ele conta, mesmo
+// que vire venda depois, por outro atendente. Orçamento de antes desses campos
+// existirem usa o resultado marcado na conversa.
+export function quoteMade(c: {
+  quotedAt: Date | null;
+  quotedById: string | null;
+  outcomeAt: Date | null;
+  outcomeAgentId: string | null;
+  createdAt: Date;
+}): { at: Date; agentId: string | null } {
+  return { at: c.quotedAt ?? c.outcomeAt ?? c.createdAt, agentId: c.quotedById ?? c.outcomeAgentId };
+}
+
 // Por que o orçamento não virou venda — o relatório soma, pra loja saber o que
 // mais faz perder venda.
 export const QUOTE_LOST_REASONS = [

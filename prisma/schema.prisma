@@ -16,6 +16,8 @@ model User {
   name         String
   email        String   @unique
   passwordHash String
+  // CEO | GERENTE | VENDEDOR | ATENDENTE, ou EXCLUIDO (lib/constants.ts):
+  // excluir não apaga a linha, pro nome continuar nas vendas e mensagens.
   role         String
   // null = usa a lista padrão do perfil (role); array = lista definitiva e
   // personalizada de features que esse usuário específico pode acessar.
@@ -29,6 +31,7 @@ model User {
   resolvedConversations Conversation[] @relation("ResolvedConversations")
   assignedConversations Conversation[] @relation("AssignedConversations")
   conversationOutcomes  Conversation[] @relation("ConversationOutcomes")
+  quotesMade            Conversation[] @relation("ConversationQuotes")
   ratings               Rating[]
   occurrencesReported   Occurrence[]
   conversationTransfers ConversationTransfer[] @relation("TransfersMade")
@@ -38,7 +41,7 @@ model User {
 
 // Sem relation pro User de propósito — guarda ator/alvo como texto solto, não
 // FK. Assim o registro sobrevive mesmo que o usuário envolvido seja removido
-// no futuro (não existe exclusão de usuário hoje, mas não deve depender disso).
+// no futuro (excluir usuário hoje só marca a linha, mas não deve depender disso).
 model AuditLog {
   id          String   @id @default(cuid())
   createdAt   DateTime @default(now())
@@ -226,6 +229,12 @@ model Conversation {
   quoteClosedAt   DateTime?
   followUpAt      DateTime?
   followUpCount   Int       @default(0)
+  // Quem fez o orçamento e quando. Não muda se virar venda depois (aí
+  // outcomeAt/outcomeAgent passam a ser os da venda). null em orçamento antigo:
+  // vale o outcomeAt/outcomeAgent — quoteMade em lib/whatsapp/outcome.ts.
+  quotedAt        DateTime?
+  quotedById      String?
+  quotedBy        User?     @relation("ConversationQuotes", fields: [quotedById], references: [id], onDelete: SetNull)
 
   messages  Message[]
   rating    Rating?
@@ -237,6 +246,7 @@ model Conversation {
   @@index([status, lastMessageAt])
   @@index([outcomeAt])
   @@index([quoteStatus, followUpAt])
+  @@index([quotedAt])
 }
 
 // Transferência de uma conversa pra outro setor ou direto pra um atendente, com

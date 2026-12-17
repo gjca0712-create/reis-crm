@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { storeDayKey } from "./metrics";
 import { WHATSAPP_LINES, whatsappLineLabel } from "./lines";
-import { QUOTE_LOST_REASONS, followUpLabel } from "./outcome";
+import { QUOTE_LOST_REASONS, followUpLabel, quoteMade } from "./outcome";
 import type { QuoteFunnel } from "./outcome-report";
 
 // Vendas pelo WhatsApp (whatsapp/vendas): quanto a equipe vendeu pelo
@@ -10,7 +10,8 @@ import type { QuoteFunnel } from "./outcome-report";
 // Mesma regra das Métricas (lib/whatsapp/outcome-report.ts), pros números
 // baterem: a venda conta no dia em que foi marcada (outcomeAt; conversa antiga
 // sem essa data usa a da abertura) e fica com o atendente creditado
-// (outcomeAgentId — quem mandou pro Financeiro, se foi pra lá).
+// (outcomeAgentId — quem mandou pro Financeiro, se foi pra lá). O orçamento
+// conta no dia em que foi feito, pra quem fez (quoteMade), mesmo virando venda.
 
 export type SalesPeriod = "hoje" | "7d" | "30d" | "mes" | "mes-passado";
 
@@ -159,9 +160,14 @@ export async function loadSalesDashboard(
   sellerId: string | null,
   now = new Date()
 ): Promise<SalesDashboard> {
-  const [rows, prevSales, openQuotes, sellerUser] = await Promise.all([
+  const [conversations, prevSales, openQuotes, sellerUser] = await Promise.all([
     prisma.conversation.findMany({
-      where: { outcome: { not: null }, ...inPeriod(range.start, range.end) },
+      where: {
+        OR: [
+          { outcome: { not: null }, ...inPeriod(range.start, range.end) },
+          { quoteStatus: { not: null }, quotedAt: { gte: range.start, lt: range.end } },
+        ],
+      },
       select: {
         id: true,
         number: true,
@@ -173,6 +179,8 @@ export async function loadSalesDashboard(
         outcomeValue: true,
         quoteStatus: true,
         quoteLostReason: true,
+        quotedAt: true,
+        quotedById: true,
         followUpAt: true,
         createdAt: true,
       },
@@ -196,8 +204,18 @@ export async function loadSalesDashboard(
     sellerId ? prisma.user.findUnique({ where: { id: sellerId }, select: { id: true, name: true } }) : null,
   ]);
 
+  // O mesmo atendimento pode ter sido orçamento num dia e venda em outro (e de
+  // pessoas diferentes): cada um entra se o dia dele for do período.
+  const has = (date: Date) => date >= range.start && date < range.end;
+  const rows = conversations.filter((c) => c.outcome !== "ORCAMENTO" && has(c.outcomeAt ?? c.createdAt));
+  const quoteRows = conversations
+    .filter((c) => c.quoteStatus || c.outcome === "ORCAMENTO")
+    .map((c) => ({ ...c, made: quoteMade(c) }))
+    .filter((c) => has(c.made.at));
+
   const agentIds = new Set<string>();
   for (const r of [...rows, ...openQuotes]) if (r.outcomeAgentId) agentIds.add(r.outcomeAgentId);
+  for (const q of quoteRows) if (q.made.agentId) agentIds.add(q.made.agentId);
   const users = await prisma.user.findMany({ where: { id: { in: [...agentIds] } }, select: { id: true, name: true } });
   const nameOf = (id: string | null) => (id ? (users.find((u) => u.id === id)?.name ?? null) : null);
 
@@ -230,10 +248,14 @@ export async function loadSalesDashboard(
       if (r.outcomeValue === null) row.withoutValue++;
       else row.soldValue += Number(r.outcomeValue);
     }
-    if (r.quoteStatus) {
-      row.quotes++;
-      if (r.quoteStatus === "VENDIDO") row.quotesWon++;
-    }
+  }
+  const resultOwner = new Map(rows.map((r) => [r.id, r.outcomeAgentId]));
+  for (const q of quoteRows) {
+    const row = sellerRow(q.made.agentId);
+    row.quotes++;
+    if (q.quoteStatus === "VENDIDO") row.quotesWon++;
+    // Orçamento e venda da mesma pessoa no mesmo atendimento: marcado uma vez só.
+    if (!resultOwner.has(q.id) || resultOwner.get(q.id) !== q.made.agentId) row.marked++;
   }
   for (const q of openQuotes) {
     const row = sellerRow(q.outcomeAgentId);
@@ -282,8 +304,8 @@ export async function loadSalesDashboard(
   const today = storeDayKey(now);
   const quotes: QuoteFunnel = { made: 0, madeValue: 0, won: 0, wonValue: 0, lost: 0, open: 0, openValue: 0, late: 0, lostReasons: [] };
   const lostBy = new Map<string, number>();
-  for (const r of scoped) {
-    if (!r.quoteStatus) continue;
+  for (const r of quoteRows) {
+    if (seller && r.made.agentId !== seller.id) continue;
     const amount = toNumber(r.outcomeValue) ?? 0;
     quotes.made++;
     quotes.madeValue += amount;

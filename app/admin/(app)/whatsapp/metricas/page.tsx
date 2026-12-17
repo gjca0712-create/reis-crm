@@ -18,7 +18,6 @@ import { StatTile } from "@/components/ui/StatTile";
 import { OutcomeDayFilter } from "@/components/whatsapp/OutcomeDayFilter";
 import { OutcomeReport } from "@/components/whatsapp/OutcomeReport";
 import { loadOutcomeReport } from "@/lib/whatsapp/outcome-report";
-import { PageAutoRefresh } from "@/components/layout/PageAutoRefresh";
 
 // "2026-11-21" → "sexta-feira, 21/11". Meio-dia UTC + timeZone UTC: o dia não
 // escorrega por fuso.
@@ -49,11 +48,10 @@ export default async function MetricasAtendimentoPage({
     loadSupportMetrics(period, now),
     loadOutcomeReport(day ? storeDayRange(day) : { start: periodStart(period, now) }, now),
   ]);
-  const maxServed = Math.max(...m.agents.map((a) => a.conversations), 1);
+  const maxServed = Math.max(...m.agents.map((a) => a.customers), 1);
 
   return (
     <div className="space-y-6">
-      <PageAutoRefresh />
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div>
           <h1 className="text-xl font-semibold text-ink-primary">Métricas de atendimento</h1>
@@ -99,7 +97,7 @@ export default async function MetricasAtendimentoPage({
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           <StatTile
             label="Clientes atendidos"
-            value={String(m.conversationsServed)}
+            value={String(m.customersServed)}
             icon={Users}
             hint={`${m.newConversations} atendimento${m.newConversations === 1 ? "" : "s"} novo${m.newConversations === 1 ? "" : "s"}`}
           />
@@ -132,25 +130,10 @@ export default async function MetricasAtendimentoPage({
         </div>
       </section>
 
-      <section className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <h2 className="text-xs font-medium uppercase tracking-wide text-ink-muted">
-            Resultado dos atendimentos
-            {day && <span className="normal-case text-ink-secondary"> · {dayTitle(day)}</span>}
-          </h2>
-          <OutcomeDayFilter period={period} day={day} today={today} yesterday={yesterday} />
-        </div>
-        <OutcomeReport
-          report={outcomes}
-          singleDay={day !== null || period === "hoje"}
-          scope={day ? "no dia" : "no período"}
-        />
-      </section>
-
       <Card className="p-0 overflow-hidden">
         <div className="px-5 pt-5 pb-4">
-          <h3 className="text-sm font-semibold text-ink-primary">Quem mais atende</h3>
-          <p className="text-xs text-ink-muted mt-0.5">Ordenado por clientes atendidos no período</p>
+          <h3 className="text-sm font-semibold text-ink-primary">Clientes atendidos por atendente</h3>
+          <p className="text-xs text-ink-muted mt-0.5">Quem atendeu mais clientes no período vem primeiro</p>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -158,6 +141,7 @@ export default async function MetricasAtendimentoPage({
               <tr className="text-left text-ink-muted border-y border-border bg-surface-raised/40 whitespace-nowrap">
                 <th className="font-medium py-3 px-5">Atendente</th>
                 <th className="font-medium py-3 px-4 min-w-[200px]">Clientes atendidos</th>
+                <th className="font-medium py-3 px-4 text-right">Atendimentos</th>
                 <th className="font-medium py-3 px-4 text-right">Mensagens</th>
                 <th className="font-medium py-3 px-4 text-right">Finalizados</th>
                 <th className="font-medium py-3 px-4 text-right">Tempo de resposta</th>
@@ -180,12 +164,13 @@ export default async function MetricasAtendimentoPage({
                         <div className="flex-1 h-2 rounded-full bg-surface-raised overflow-hidden">
                           <div
                             className={`h-full rounded-full ${phone ? "bg-ink-muted" : "bg-gold-400"}`}
-                            style={{ width: `${a.conversations ? Math.max((a.conversations / maxServed) * 100, 3) : 0}%` }}
+                            style={{ width: `${a.customers ? Math.max((a.customers / maxServed) * 100, 3) : 0}%` }}
                           />
                         </div>
-                        <span className="w-8 text-right text-ink-primary font-semibold tabular-nums">{a.conversations}</span>
+                        <span className="w-8 text-right text-ink-primary font-semibold tabular-nums">{a.customers}</span>
                       </div>
                     </td>
+                    <td className="py-3 px-4 text-right text-ink-secondary tabular-nums">{a.conversations}</td>
                     <td className="py-3 px-4 text-right text-ink-secondary tabular-nums">{a.sent}</td>
                     <td className="py-3 px-4 text-right tabular-nums">
                       {phone ? (
@@ -217,7 +202,7 @@ export default async function MetricasAtendimentoPage({
               })}
               {m.agents.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-ink-muted">
+                  <td colSpan={9} className="py-8 text-center text-ink-muted">
                     Nenhum atendimento no período.
                   </td>
                 </tr>
@@ -227,10 +212,27 @@ export default async function MetricasAtendimentoPage({
         </div>
       </Card>
 
+      <section className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <h2 className="text-xs font-medium uppercase tracking-wide text-ink-muted">
+            Resultado dos atendimentos
+            {day && <span className="normal-case text-ink-secondary"> · {dayTitle(day)}</span>}
+          </h2>
+          <OutcomeDayFilter period={period} day={day} today={today} yesterday={yesterday} />
+        </div>
+        <OutcomeReport
+          report={outcomes}
+          singleDay={day !== null || period === "hoje"}
+          scope={day ? "no dia" : "no período"}
+        />
+      </section>
+
       <div className="text-xs text-ink-muted space-y-1 max-w-3xl">
         <p>
-          <strong className="font-medium text-ink-secondary">Clientes atendidos:</strong> conversas em que a pessoa
-          mandou pelo menos uma mensagem no período (o mesmo cliente atendido por duas pessoas conta pras duas).
+          <strong className="font-medium text-ink-secondary">Clientes atendidos:</strong> clientes diferentes pra quem
+          a pessoa mandou pelo menos uma mensagem no período (o mesmo cliente atendido por duas pessoas conta pras
+          duas). <strong className="font-medium text-ink-secondary">Atendimentos:</strong> as conversas — o cliente que
+          voltou depois de finalizado conta de novo.
         </p>
         <p>
           <strong className="font-medium text-ink-secondary">Tempo de resposta:</strong> o tempo típico entre o cliente
@@ -244,12 +246,13 @@ export default async function MetricasAtendimentoPage({
         </p>
         <p>
           <strong className="font-medium text-ink-secondary">Resultado dos atendimentos:</strong> o resultado marcado na
-          conversa (Venda, Orçamento ou Informação) conta no dia em que foi marcado — a venda marcada hoje numa conversa
-          que abriu ontem é de hoje; orçamento que virou venda conta no dia da venda. A venda fica com o atendente da
-          conversa, mesmo que outra pessoa tenha clicado; se a conversa foi pro Financeiro, fica com quem mandou pra
-          lá. Venda só marca com o valor. &quot;Sem marcação&quot; são os finalizados sem resultado (no dia em que
+          conversa (Venda, Orçamento ou Informação) conta no dia em que foi marcado, no nome de quem marcou — a venda
+          marcada hoje numa conversa que abriu ontem é de hoje. O orçamento fica sempre com quem fez: se virar venda,
+          conta um orçamento (no dia em que foi feito) e uma venda (no dia da venda), mesmo que outro atendente tenha
+          vendido. Se a conversa foi pro Financeiro, fica com quem mandou pra lá; se foi o CEO ou o Gerente que marcou,
+          fica com o atendente da conversa. Venda só marca com o valor. &quot;Sem marcação&quot; são os finalizados sem resultado (no dia em que
           finalizaram); os que ainda estão em aberto aparecem como &quot;em andamento&quot;. Orçamento que vira venda:
-          na mesma conversa (Orçamento → Venda), pelo &quot;Vendeu&quot; da aba Retornos ou quando o mesmo cliente
+          na mesma conversa (Orçamento → Venda), pelo &quot;Vendeu&quot; da tela Orçamentos ou da aba Retornos, ou quando o mesmo cliente
           compra numa conversa nova em até 60 dias.
         </p>
       </div>

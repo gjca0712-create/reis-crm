@@ -14,6 +14,7 @@ import {
   MessagesSquare,
   BarChart3,
   TrendingUp,
+  ClipboardList,
   type LucideIcon,
 } from "lucide-react";
 import type { Feature } from "@/lib/permissions";
@@ -32,6 +33,7 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/admin/ocorrencias", label: "Ocorrências", icon: AlertTriangle, feature: "ocorrencias" },
   { href: "/admin/bairros", label: "Bairros", icon: MapPin, feature: "bairros" },
   { href: "/admin/whatsapp/suporte", label: "WhatsApp Suporte", icon: MessageCircle, feature: "whatsapp_suporte" },
+  { href: "/admin/whatsapp/orcamentos", label: "Orçamentos", icon: ClipboardList, feature: "whatsapp_suporte" },
   { href: "/admin/whatsapp/metricas", label: "Métricas de atendimento", icon: BarChart3, feature: "whatsapp_gestao" },
   { href: "/admin/whatsapp/vendas", label: "Vendas pelo WhatsApp", icon: TrendingUp, feature: "whatsapp_gestao" },
   { href: "/admin/chat-interno", label: "Chat interno", icon: MessagesSquare, badge: "team-chat" },
