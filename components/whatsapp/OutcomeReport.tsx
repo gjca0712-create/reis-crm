@@ -113,7 +113,7 @@ const tooltipStyle = {
   cursor: { fill: "rgba(247,243,234,0.05)" },
 };
 
-// scope: "no período" (os botões do topo) ou "no dia" (filtro de dia da seção).
+// scope: "no período" ou "no dia" (o período da tela é de um dia só).
 export function OutcomeReport({
   report,
   singleDay,

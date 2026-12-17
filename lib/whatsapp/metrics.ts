@@ -7,13 +7,15 @@ import { overdueConversations, recentMessages, withWaitingSince } from "./queue"
 // Gerente (feature whatsapp_gestao). Tudo conta a partir da meia-noite no fuso
 // da loja e ignora mensagem apagada pra todos e o pedido de avaliação automático.
 
-export type MetricsPeriod = "hoje" | "7d" | "30d" | "mes";
+export type MetricsPeriod = "hoje" | "ontem" | "7d" | "30d" | "mes" | "tudo";
 
 export const METRICS_PERIODS: { id: MetricsPeriod; label: string }[] = [
   { id: "hoje", label: "Hoje" },
+  { id: "ontem", label: "Ontem" },
   { id: "7d", label: "7 dias" },
   { id: "30d", label: "30 dias" },
   { id: "mes", label: "Este mês" },
+  { id: "tudo", label: "Tudo" },
 ];
 
 export function parseMetricsPeriod(value: string | undefined): MetricsPeriod {
@@ -28,19 +30,8 @@ export function storeDayKey(date: Date): string {
   return storeDay.format(date);
 }
 
-// Meia-noite (fuso da loja) do primeiro dia do período. America/Bahia não tem
-// horário de verão: meia-noite lá é sempre 03:00 UTC.
-export function periodStart(period: MetricsPeriod, now: Date): Date {
-  const [y, m, d] = storeDay.format(now).split("-").map(Number);
-  const midnight = (day: number) => new Date(Date.UTC(y, m - 1, day, 3));
-  if (period === "hoje") return midnight(d);
-  if (period === "7d") return midnight(d - 6);
-  if (period === "30d") return midnight(d - 29);
-  return midnight(1);
-}
-
-// "?dia=AAAA-MM-DD" do filtro de um dia só: vale se for uma data de verdade,
-// de 2020 até hoje (fuso da loja). Qualquer outra coisa vira null.
+// Data que vem na URL (AAAA-MM-DD): vale se for uma data de verdade, de 2020
+// até hoje (fuso da loja). Qualquer outra coisa vira null.
 export function parseStoreDay(value: string | undefined, now: Date): string | null {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   if (value < "2020-01-01" || value > storeDayKey(now)) return null;
@@ -49,11 +40,68 @@ export function parseStoreDay(value: string | undefined, now: Date): string | nu
   return storeDayKey(start) === value ? value : null;
 }
 
-// Da meia-noite do dia até a meia-noite seguinte (fuso da loja).
+// Da meia-noite do dia até a meia-noite seguinte (fuso da loja). America/Bahia
+// não tem horário de verão: meia-noite lá é sempre 03:00 UTC.
 export function storeDayRange(day: string): { start: Date; end: Date } {
   const [y, m, d] = day.split("-").map(Number);
   const start = new Date(Date.UTC(y, m - 1, d, 3));
   return { start, end: new Date(start.getTime() + 86_400_000) };
+}
+
+// O período da tela inteira: um dos botões (?periodo=) ou as datas escolhidas
+// (?de=&ate=, que ganham do botão). from/to: primeiro e último dia, fuso da loja.
+export type MetricsRange = {
+  id: MetricsPeriod | "datas";
+  from: string;
+  to: string;
+  start: Date;
+  // Vazio = até agora.
+  end?: Date;
+};
+
+// O dia da primeira conversa do CRM: onde o "Tudo" começa. Não muda mais.
+let firstDay: string | undefined;
+
+async function firstConversationDay(today: string): Promise<string> {
+  if (!firstDay) {
+    const first = await prisma.conversation.aggregate({ _min: { createdAt: true } });
+    if (!first._min.createdAt) return today;
+    firstDay = storeDayKey(first._min.createdAt);
+  }
+  return firstDay;
+}
+
+export async function metricsRange(
+  params: { periodo?: string; de?: string; ate?: string; dia?: string },
+  now: Date
+): Promise<MetricsRange> {
+  const today = storeDayKey(now);
+  const daysAgo = (n: number) => storeDayKey(new Date(now.getTime() - n * 86_400_000));
+  const range = (id: MetricsRange["id"], from: string, to: string): MetricsRange => ({
+    id,
+    from,
+    to,
+    start: storeDayRange(from).start,
+    ...(to < today ? { end: storeDayRange(to).end } : {}),
+  });
+
+  // "dia": link salvo de quando o filtro era de um dia só.
+  const from = parseStoreDay(params.de ?? params.dia, now);
+  const to = parseStoreDay(params.ate ?? params.dia, now);
+  if (from || to) {
+    const [a, b] = [from ?? to!, to ?? today].sort();
+    // Antes da primeira conversa não tem nada: não desenha anos de dias vazios.
+    const first = await firstConversationDay(today);
+    return range("datas", a < first && first <= b ? first : a, b);
+  }
+
+  const period = parseMetricsPeriod(params.periodo);
+  if (period === "hoje") return range(period, today, today);
+  if (period === "ontem") return range(period, daysAgo(1), daysAgo(1));
+  if (period === "7d") return range(period, daysAgo(6), today);
+  if (period === "30d") return range(period, daysAgo(29), today);
+  if (period === "mes") return range(period, `${today.slice(0, 8)}01`, today);
+  return range(period, await firstConversationDay(today), today);
 }
 
 // --- Tempo de resposta ----------------------------------------------------------
@@ -150,7 +198,6 @@ export type AgentMetrics = {
 };
 
 export type SupportMetrics = {
-  start: Date;
   waitingNow: number;
   assignedNow: number;
   overdueNow: number;
@@ -169,17 +216,20 @@ export type SupportMetrics = {
 // Quanto antes do período ainda carrega mensagens: pra saber se o cliente que
 // escreveu no primeiro dia já vinha esperando de antes (aí não conta).
 const LOOKBACK_MS = 7 * 86_400_000;
+// E quanto depois, num período que já acabou: quem escreveu no fim do último dia
+// e foi respondido na manhã seguinte.
+const LOOKAHEAD_MS = 86_400_000;
 
 // Texto acima disso nunca é "obrigado" (closingKind só olha até 60 letras):
 // não precisa vir do banco.
 const SHORT_TEXT_MAX = 200;
 
-// As mensagens do período (+ LOOKBACK_MS) só com o que a conta usa. Antes vinha
+// As mensagens do período (com a folga acima) só com o que a conta usa. Antes vinha
 // o texto inteiro de todas — no "30 dias" eram dezenas de milhares de
 // mensagens, e a tela demorava a abrir. Agora o texto só vem quando importa:
 // mensagem curta do cliente (pra reconhecer o "obrigado") e o pedido de
 // avaliação nosso (que não conta como resposta). O resto chega vazio.
-async function loadMetricMessages(from: Date): Promise<MetricMessage[]> {
+async function loadMetricMessages(from: Date, to: Date): Promise<MetricMessage[]> {
   const rows = await prisma.$queryRaw<Omit<MetricMessage, "originalBody">[]>`
     SELECT m."conversationId", c."customerId", m.direction, m."mediaType", m."createdAt", m."senderId",
       CASE
@@ -191,6 +241,7 @@ async function loadMetricMessages(from: Date): Promise<MetricMessage[]> {
     JOIN "Conversation" c ON c.id = m."conversationId"
     WHERE m."deletedAt" IS NULL
       AND m."createdAt" >= (${from}::timestamptz AT TIME ZONE 'UTC')
+      AND m."createdAt" < (${to}::timestamptz AT TIME ZONE 'UTC')
     ORDER BY m."conversationId", m."createdAt"`;
   return rows.map((r) => ({ ...r, originalBody: null }));
 }
@@ -219,20 +270,22 @@ async function loadOpenConversations() {
 const METRICS_FRESH_MS = 30_000;
 const METRICS_REST_FACTOR = 10;
 const METRICS_STALE_MS = 2 * 60_000;
+const METRICS_KEEP_MS = 30 * 60_000;
 type CachedMetrics = { at: number; took: number; value?: SupportMetrics; pending?: Promise<SupportMetrics> };
 const metricsCache = new Map<string, CachedMetrics>();
 
-export function cachedSupportMetrics(period: MetricsPeriod, now = new Date()): Promise<SupportMetrics> {
-  const start = periodStart(period, now).getTime();
-  const key = `${period}:${start}`;
+export function cachedSupportMetrics(range: MetricsRange, now = new Date()): Promise<SupportMetrics> {
+  const key = `${range.from}:${range.end ? range.to : "agora"}`;
   const entry: CachedMetrics = metricsCache.get(key) ?? { at: 0, took: 0 };
   metricsCache.set(key, entry);
   const expiredFor = now.getTime() - entry.at - Math.max(METRICS_FRESH_MS, entry.took * METRICS_REST_FACTOR);
   if (entry.value && expiredFor < 0) return Promise.resolve(entry.value);
   if (!entry.pending) {
-    // Virou o dia: o que era de ontem não serve mais.
-    for (const k of metricsCache.keys()) if (k.startsWith(`${period}:`) && k !== key) metricsCache.delete(k);
-    entry.pending = loadSupportMetrics(period, now)
+    // Períodos que ninguém abre mais não ficam ocupando memória.
+    for (const [k, e] of metricsCache) {
+      if (e !== entry && !e.pending && now.getTime() - e.at > METRICS_KEEP_MS) metricsCache.delete(k);
+    }
+    entry.pending = loadSupportMetrics(range, now)
       .then((value) => {
         entry.value = value;
         entry.at = now.getTime();
@@ -249,13 +302,17 @@ export function cachedSupportMetrics(period: MetricsPeriod, now = new Date()): P
   return entry.value && expiredFor < METRICS_STALE_MS ? Promise.resolve(entry.value) : entry.pending;
 }
 
-export async function loadSupportMetrics(period: MetricsPeriod, now = new Date()): Promise<SupportMetrics> {
-  const start = periodStart(period, now);
-  const since = { gte: start };
+export async function loadSupportMetrics(
+  { start, end }: { start: Date; end?: Date },
+  now = new Date()
+): Promise<SupportMetrics> {
+  const since = { gte: start, ...(end ? { lt: end } : {}) };
+  // Sem fim: um pouco além de agora, pra entrar o que chegar durante a conta.
+  const until = end ? new Date(end.getTime() + LOOKAHEAD_MS) : new Date(now.getTime() + LOOKAHEAD_MS);
 
   const [messages, newConversations, resolvedBy, transfersBy, ratingsBy, assignedBy, openConversations] =
     await Promise.all([
-      loadMetricMessages(new Date(start.getTime() - LOOKBACK_MS)),
+      loadMetricMessages(new Date(start.getTime() - LOOKBACK_MS), until),
       prisma.conversation.count({ where: { createdAt: since } }),
       prisma.conversation.groupBy({ by: ["resolvedById"], where: { resolvedAt: since }, _count: { _all: true } }),
       prisma.conversationTransfer.groupBy({ by: ["byUserId"], where: { createdAt: since }, _count: { _all: true } }),
@@ -264,7 +321,7 @@ export async function loadSupportMetrics(period: MetricsPeriod, now = new Date()
       loadOpenConversations(),
     ]);
 
-  const inPeriod = (d: Date) => d.getTime() >= start.getTime();
+  const inPeriod = (d: Date) => d >= start && (!end || d < end);
   const agentKey = (senderId: string | null) => senderId ?? PHONE_AGENT;
 
   // Mensagens e clientes atendidos (por quem respondeu).
@@ -351,7 +408,6 @@ export async function loadSupportMetrics(period: MetricsPeriod, now = new Date()
   const waits = answered.map(waitMs);
 
   return {
-    start,
     waitingNow: openConversations.filter((c) => !c.assignedToId).length,
     assignedNow: openConversations.filter((c) => c.assignedToId).length,
     overdueNow: overdueConversations(await withWaitingSince(openConversations), now).length,

@@ -79,8 +79,7 @@ export type OutcomeReport = {
   agents: AgentOutcomes[];
 };
 
-// range: o período da tela (start até agora) ou um dia só (start/end do
-// storeDayRange, com o filtro de dia da seção).
+// range: o período da tela (metricsRange). Sem end = até agora.
 export async function loadOutcomeReport(
   range: { start: Date; end?: Date },
   now = new Date()

@@ -1,23 +1,20 @@
 import Link from "next/link";
 import { AlertTriangle, CheckCircle2, Clock, Headphones, Inbox, MessageSquare, Users } from "lucide-react";
 import { requireFeature } from "@/lib/session";
-import { formatDate } from "@/lib/format";
 import {
   METRICS_PERIODS,
   PHONE_AGENT,
   formatDuration,
   cachedSupportMetrics,
-  parseMetricsPeriod,
-  parseStoreDay,
-  periodStart,
+  metricsRange,
   storeDayKey,
-  storeDayRange,
+  type MetricsRange,
 } from "@/lib/whatsapp/metrics";
 import { Card } from "@/components/ui/Card";
 import { PageAutoRefresh } from "@/components/layout/PageAutoRefresh";
 import { resultsVersion } from "@/lib/whatsapp/live";
 import { StatTile } from "@/components/ui/StatTile";
-import { OutcomeDayFilter } from "@/components/whatsapp/OutcomeDayFilter";
+import { MetricsPeriodFilter } from "@/components/whatsapp/MetricsPeriodFilter";
 import { OutcomeReport } from "@/components/whatsapp/OutcomeReport";
 import { loadOutcomeReport } from "@/lib/whatsapp/outcome-report";
 
@@ -32,26 +29,36 @@ const dayTitleFormat = new Intl.DateTimeFormat("pt-BR", {
 function dayTitle(day: string) {
   return dayTitleFormat.format(new Date(`${day}T12:00:00Z`));
 }
+const shortDay = (day: string) => day.split("-").reverse().join("/");
+
+function rangeTitle(range: MetricsRange) {
+  if (range.id === "hoje") return "hoje";
+  if (range.from === range.to) return `${range.id === "ontem" ? "ontem, " : ""}${dayTitle(range.from)}`;
+  if (!range.end) return `de ${shortDay(range.from)} até agora`;
+  return `de ${shortDay(range.from)} a ${shortDay(range.to)}`;
+}
 
 export default async function MetricasAtendimentoPage({
   searchParams,
 }: {
-  searchParams: Promise<{ periodo?: string; dia?: string }>;
+  searchParams: Promise<{ periodo?: string; de?: string; ate?: string; dia?: string }>;
 }) {
   await requireFeature("whatsapp_gestao");
   // Antes das consultas: o que marcarem durante elas entra na próxima recarga.
   const version = resultsVersion();
-  const sp = await searchParams;
-  const period = parseMetricsPeriod(sp.periodo);
   const now = new Date();
-  // Filtro de dia: só na seção "Resultado dos atendimentos".
-  const day = parseStoreDay(sp.dia, now);
-  const today = storeDayKey(now);
-  const yesterday = storeDayKey(new Date(now.getTime() - 86_400_000));
-  const [m, outcomes] = await Promise.all([
-    cachedSupportMetrics(period, now),
-    loadOutcomeReport(day ? storeDayRange(day) : { start: periodStart(period, now) }, now),
-  ]);
+  const range = await metricsRange(await searchParams, now);
+  const [m, outcomes] = await Promise.all([cachedSupportMetrics(range, now), loadOutcomeReport(range, now)]);
+  const singleDay = range.from === range.to;
+  const periodFilter = (
+    <MetricsPeriodFilter
+      periods={METRICS_PERIODS}
+      current={range.id}
+      from={range.from}
+      to={range.to}
+      today={storeDayKey(now)}
+    />
+  );
   const maxServed = Math.max(...m.agents.map((a) => a.customers), 1);
 
   return (
@@ -61,25 +68,10 @@ export default async function MetricasAtendimentoPage({
         <div>
           <h1 className="text-xl font-semibold text-ink-primary">Métricas de atendimento</h1>
           <p className="text-sm text-ink-muted mt-0.5">
-            WhatsApp Suporte · {period === "hoje" ? "hoje" : `de ${formatDate(m.start)} até agora`}
+            WhatsApp Suporte · {rangeTitle(range)}
           </p>
         </div>
-        <nav className="flex flex-wrap gap-1.5" aria-label="Período">
-          {METRICS_PERIODS.map((p) => (
-            <Link
-              key={p.id}
-              href={`?periodo=${p.id}`}
-              aria-current={p.id === period ? "page" : undefined}
-              className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-                p.id === period
-                  ? "border-gold-400/40 bg-gold-400/15 text-gold-400"
-                  : "border-border bg-surface text-ink-secondary hover:text-ink-primary"
-              }`}
-            >
-              {p.label}
-            </Link>
-          ))}
-        </nav>
+        {periodFilter}
       </div>
 
       <section className="space-y-2">
@@ -221,14 +213,14 @@ export default async function MetricasAtendimentoPage({
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <h2 className="text-xs font-medium uppercase tracking-wide text-ink-muted">
             Resultado dos atendimentos
-            {day && <span className="normal-case text-ink-secondary"> · {dayTitle(day)}</span>}
+            <span className="normal-case text-ink-secondary"> · {rangeTitle(range)}</span>
           </h2>
-          <OutcomeDayFilter period={period} day={day} today={today} yesterday={yesterday} />
+          {periodFilter}
         </div>
         <OutcomeReport
           report={outcomes}
-          singleDay={day !== null || period === "hoje"}
-          scope={day ? "no dia" : "no período"}
+          singleDay={singleDay}
+          scope={singleDay ? "no dia" : "no período"}
         />
       </section>
 
