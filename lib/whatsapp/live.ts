@@ -9,7 +9,7 @@ import { revalidatePath } from "next/cache";
 // sockets do WhatsApp); no globalThis porque rota, action e o socket do
 // Baileys ficam em pacotes diferentes do Next. "boot" muda a cada reinício —
 // a tela recarrega depois de um deploy mesmo que o contador volte pro zero.
-const g = globalThis as unknown as { __waSupportLive?: { boot: string; n: number } };
+const g = globalThis as unknown as { __waSupportLive?: { boot: string; n: number; results?: number } };
 
 function live() {
   return (g.__waSupportLive ??= { boot: Date.now().toString(36), n: 0 });
@@ -29,4 +29,19 @@ export function supportVersion(): string {
 export function refreshSupport(): void {
   touchSupport();
   revalidatePath("/admin/whatsapp/suporte");
+}
+
+// Contador só dos resultados (Venda, Orçamento, Informação, valor, finalizar):
+// Métricas, Vendas pelo WhatsApp e Orçamentos recarregam quando ele muda, em
+// até 3 s (PageAutoRefresh com version). Separado do de cima porque aquele sobe
+// a cada mensagem, e essas telas recarregariam o dia inteiro.
+export function refreshResults(): void {
+  const l = live();
+  l.results = (l.results ?? 0) + 1;
+  refreshSupport();
+}
+
+export function resultsVersion(): string {
+  const l = live();
+  return `${l.boot}.${l.results ?? 0}`;
 }

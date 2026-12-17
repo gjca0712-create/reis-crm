@@ -6,7 +6,7 @@ import {
   METRICS_PERIODS,
   PHONE_AGENT,
   formatDuration,
-  loadSupportMetrics,
+  cachedSupportMetrics,
   parseMetricsPeriod,
   parseStoreDay,
   periodStart,
@@ -14,6 +14,8 @@ import {
   storeDayRange,
 } from "@/lib/whatsapp/metrics";
 import { Card } from "@/components/ui/Card";
+import { PageAutoRefresh } from "@/components/layout/PageAutoRefresh";
+import { resultsVersion } from "@/lib/whatsapp/live";
 import { StatTile } from "@/components/ui/StatTile";
 import { OutcomeDayFilter } from "@/components/whatsapp/OutcomeDayFilter";
 import { OutcomeReport } from "@/components/whatsapp/OutcomeReport";
@@ -37,6 +39,8 @@ export default async function MetricasAtendimentoPage({
   searchParams: Promise<{ periodo?: string; dia?: string }>;
 }) {
   await requireFeature("whatsapp_gestao");
+  // Antes das consultas: o que marcarem durante elas entra na próxima recarga.
+  const version = resultsVersion();
   const sp = await searchParams;
   const period = parseMetricsPeriod(sp.periodo);
   const now = new Date();
@@ -45,13 +49,14 @@ export default async function MetricasAtendimentoPage({
   const today = storeDayKey(now);
   const yesterday = storeDayKey(new Date(now.getTime() - 86_400_000));
   const [m, outcomes] = await Promise.all([
-    loadSupportMetrics(period, now),
+    cachedSupportMetrics(period, now),
     loadOutcomeReport(day ? storeDayRange(day) : { start: periodStart(period, now) }, now),
   ]);
   const maxServed = Math.max(...m.agents.map((a) => a.customers), 1);
 
   return (
     <div className="space-y-6">
+      <PageAutoRefresh version={version} />
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div>
           <h1 className="text-xl font-semibold text-ink-primary">Métricas de atendimento</h1>

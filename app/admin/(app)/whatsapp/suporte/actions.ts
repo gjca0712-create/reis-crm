@@ -68,7 +68,7 @@ import {
 } from "@/lib/whatsapp/filters";
 import { transferConversationAs, transferToAgentAs } from "@/lib/whatsapp/transfer";
 import type { SectorId } from "@/lib/whatsapp/sectors";
-import { refreshSupport } from "@/lib/whatsapp/live";
+import { refreshResults, refreshSupport } from "@/lib/whatsapp/live";
 import { logAudit } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 import { BAIRRO_NAO_INFORMADO, hasBairro } from "@/lib/customers/contact";
@@ -470,7 +470,7 @@ export async function resolveConversation(conversationId: string) {
       : []),
   ]);
 
-  refreshSupport();
+  refreshResults();
 
   const aviso =
     sent || !SEND_RATING_PROMPT
@@ -689,7 +689,7 @@ export async function setConversationOutcome(
       : []),
   ]);
 
-  refreshSupport();
+  refreshResults();
   if (outcome === "VENDA") revalidatePath("/admin/clientes");
   return {};
 }
@@ -758,7 +758,7 @@ export async function setOutcomeValue(conversationId: string, raw: string): Prom
   if (value === null && target.conversation.outcome === "VENDA") return { error: "A venda precisa de valor." };
 
   await prisma.conversation.update({ where: { id: conversationId }, data: { outcomeValue: value } });
-  refreshSupport();
+  refreshResults();
   return {};
 }
 
@@ -796,7 +796,7 @@ export async function snoozeQuote(conversationId: string, days: number): Promise
   if (target.quote.quoteStatus !== "ABERTO") return { error: "Esse orçamento já foi fechado." };
 
   await prisma.conversation.update({ where: { id: conversationId }, data: { followUpAt: followUpDate(days) } });
-  refreshSupport();
+  refreshResults();
   return {};
 }
 
@@ -811,7 +811,7 @@ export async function setQuoteValue(conversationId: string, raw: string): Promis
   if (target.quote.quoteStatus !== "ABERTO") return { error: "Esse orçamento já foi fechado." };
 
   await prisma.conversation.update({ where: { id: conversationId }, data: { outcomeValue: value } });
-  refreshSupport();
+  refreshResults();
   return {};
 }
 
@@ -862,7 +862,7 @@ export async function closeQuote(
             followUpAt: null,
           },
   });
-  refreshSupport();
+  refreshResults();
   return {};
 }
 
@@ -884,7 +884,7 @@ export async function reopenQuote(conversationId: string): Promise<ActionResult>
       followUpAt: followUpDate(FIRST_FOLLOW_UP_DAYS),
     },
   });
-  refreshSupport();
+  refreshResults();
   return {};
 }
 

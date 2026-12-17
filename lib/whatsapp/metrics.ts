@@ -210,6 +210,45 @@ async function loadOpenConversations() {
   return open.map((c) => ({ ...c, messages: last.get(c.id) ?? [] }));
 }
 
+// Lê todas as mensagens do período (2 s ou mais em "30 dias"), e a tela recarrega
+// a cada marcação: sem guardar o resultado, a venda que acabou de ser marcada
+// esperava essa conta terminar. Então vale por 30 s (ou 10x o que demorou, pra
+// não pesar no WhatsApp); depois disso ainda mostra o que tem enquanto calcula o
+// novo por trás, e só espera se já venceu há 2 min (tela que ninguém abria). Em
+// memória: uma réplica só.
+const METRICS_FRESH_MS = 30_000;
+const METRICS_REST_FACTOR = 10;
+const METRICS_STALE_MS = 2 * 60_000;
+type CachedMetrics = { at: number; took: number; value?: SupportMetrics; pending?: Promise<SupportMetrics> };
+const metricsCache = new Map<string, CachedMetrics>();
+
+export function cachedSupportMetrics(period: MetricsPeriod, now = new Date()): Promise<SupportMetrics> {
+  const start = periodStart(period, now).getTime();
+  const key = `${period}:${start}`;
+  const entry: CachedMetrics = metricsCache.get(key) ?? { at: 0, took: 0 };
+  metricsCache.set(key, entry);
+  const expiredFor = now.getTime() - entry.at - Math.max(METRICS_FRESH_MS, entry.took * METRICS_REST_FACTOR);
+  if (entry.value && expiredFor < 0) return Promise.resolve(entry.value);
+  if (!entry.pending) {
+    // Virou o dia: o que era de ontem não serve mais.
+    for (const k of metricsCache.keys()) if (k.startsWith(`${period}:`) && k !== key) metricsCache.delete(k);
+    entry.pending = loadSupportMetrics(period, now)
+      .then((value) => {
+        entry.value = value;
+        entry.at = now.getTime();
+        entry.took = Date.now() - now.getTime();
+        return value;
+      })
+      .finally(() => {
+        entry.pending = undefined;
+      });
+    // Se ninguém estiver esperando, o erro não pode derrubar o servidor; a
+    // próxima recarga tenta de novo.
+    entry.pending.catch((e) => console.error("[metricas] falhou ao calcular", e));
+  }
+  return entry.value && expiredFor < METRICS_STALE_MS ? Promise.resolve(entry.value) : entry.pending;
+}
+
 export async function loadSupportMetrics(period: MetricsPeriod, now = new Date()): Promise<SupportMetrics> {
   const start = periodStart(period, now);
   const since = { gte: start };

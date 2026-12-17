@@ -13,6 +13,8 @@ import {
   type QuoteTabSummary,
 } from "@/lib/whatsapp/quotes-board";
 import { Card } from "@/components/ui/Card";
+import { PageAutoRefresh } from "@/components/layout/PageAutoRefresh";
+import { resultsVersion } from "@/lib/whatsapp/live";
 import { QuoteActions, QuoteValue, ReopenQuote } from "@/components/whatsapp/QuoteActions";
 
 type Params = { situacao?: string; q?: string; atendente?: string; ordem?: string; dias?: string };
@@ -31,6 +33,8 @@ const EMPTY: Record<QuoteTab, string> = {
 // O atendente só vê os que ele mesmo marcou (loadQuotesBoard).
 export default async function OrcamentosPage({ searchParams }: { searchParams: Promise<Params> }) {
   const session = await requireFeature("whatsapp_suporte");
+  // Antes das consultas: o que marcarem durante elas entra na próxima recarga.
+  const version = resultsVersion();
   const manager = canManageQueue(session.role);
   const params = await searchParams;
   const q = params.q?.trim() ?? "";
@@ -63,6 +67,7 @@ export default async function OrcamentosPage({ searchParams }: { searchParams: P
 
   return (
     <div className="space-y-6">
+      <PageAutoRefresh version={version} />
       <div>
         <h1 className="text-xl font-semibold text-ink-primary">Orçamentos</h1>
         <p className="text-sm text-ink-muted mt-0.5">

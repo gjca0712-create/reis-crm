@@ -13,13 +13,25 @@ import { usePathname, useRouter } from "next/navigation";
 const CHECK_MS = 5_000;
 // Tela pesada espera mais: no mínimo 10x o que a última atualização demorou.
 const REST_FACTOR = 10;
+// Com version: de quanto em quanto tempo pergunta se marcaram alguma coisa.
+const RESULTS_CHECK_MS = 3_000;
 
-export function PageAutoRefresh({ intervalMs = 30_000 }: { intervalMs?: number }) {
+// version (resultsVersion() lido ANTES das consultas da página): além do tempo,
+// recarrega assim que um atendente marca ou muda um resultado. Só por tempo, a
+// venda marcada levava de 30 s a mais de 1 min pra aparecer pro CEO nas Métricas
+// (17/12/2026).
+export function PageAutoRefresh({ intervalMs = 30_000, version }: { intervalMs?: number; version?: string }) {
   const router = useRouter();
   const [refreshing, startRefresh] = useTransition();
   const refreshingRef = useRef(false);
   const lastRefresh = useRef(Date.now());
   const lastDuration = useRef(0);
+  const live = version !== undefined;
+  const seen = useRef(version);
+
+  useEffect(() => {
+    seen.current = version;
+  }, [version]);
 
   useEffect(() => {
     if (refreshingRef.current && !refreshing) lastDuration.current = Date.now() - lastRefresh.current;
@@ -32,8 +44,8 @@ export function PageAutoRefresh({ intervalMs = 30_000 }: { intervalMs?: number }
 
     async function tick() {
       if (asking || refreshingRef.current || document.visibilityState !== "visible") return;
-      const wait = Math.max(intervalMs, lastDuration.current * REST_FACTOR);
-      if (Date.now() - lastRefresh.current < wait) return;
+      const due = Date.now() - lastRefresh.current >= Math.max(intervalMs, lastDuration.current * REST_FACTOR);
+      if (!due && !live) return;
       asking = true;
       try {
         // Confere se o CRM está no ar antes: com o servidor reiniciando (deploy)
@@ -42,6 +54,14 @@ export function PageAutoRefresh({ intervalMs = 30_000 }: { intervalMs?: number }
         // login, como deve.
         const res = await fetch("/api/whatsapp/versao", { cache: "no-store" });
         if (stopped || (!res.ok && res.status !== 401)) return;
+        if (live && res.ok) {
+          const { r } = (await res.json()) as { r: string };
+          // Várias marcações seguidas numa tela pesada: descansa o tempo que ela
+          // demorou antes de recarregar de novo.
+          const changed = r !== seen.current && Date.now() - lastRefresh.current >= lastDuration.current * 2;
+          if (stopped || (!changed && !due)) return;
+          seen.current = r;
+        }
         lastRefresh.current = Date.now();
         startRefresh(() => router.refresh());
       } catch {
@@ -52,7 +72,7 @@ export function PageAutoRefresh({ intervalMs = 30_000 }: { intervalMs?: number }
     }
 
     const onWake = () => void tick();
-    const id = window.setInterval(onWake, CHECK_MS);
+    const id = window.setInterval(onWake, live ? RESULTS_CHECK_MS : CHECK_MS);
     document.addEventListener("visibilitychange", onWake);
     window.addEventListener("focus", onWake);
     return () => {
@@ -61,14 +81,20 @@ export function PageAutoRefresh({ intervalMs = 30_000 }: { intervalMs?: number }
       document.removeEventListener("visibilitychange", onWake);
       window.removeEventListener("focus", onWake);
     };
-  }, [router, intervalMs]);
+  }, [router, intervalMs, live]);
 
   return null;
 }
 
-// Suporte e Chat interno têm a atualização deles, mais rápida; nos formulários
-// (cadastro, edição, lançar venda) não há o que atualizar.
-const OWN_REFRESH = ["/admin/whatsapp/suporte", "/admin/chat-interno"];
+// Estas têm a atualização delas, mais rápida (na própria página); nos
+// formulários (cadastro, edição, lançar venda) não há o que atualizar.
+const OWN_REFRESH = [
+  "/admin/whatsapp/suporte",
+  "/admin/whatsapp/metricas",
+  "/admin/whatsapp/vendas",
+  "/admin/whatsapp/orcamentos",
+  "/admin/chat-interno",
+];
 const FORM_PAGE = /\/(novo|editar)$|^\/admin\/atendentes\/[^/]+$/;
 
 // Fica no layout do CRM e vale pra todas as outras telas. key: trocar de tela

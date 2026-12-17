@@ -14,6 +14,8 @@ import {
   type SellerSales,
 } from "@/lib/whatsapp/sales-dashboard";
 import { Card } from "@/components/ui/Card";
+import { PageAutoRefresh } from "@/components/layout/PageAutoRefresh";
+import { resultsVersion } from "@/lib/whatsapp/live";
 import { StatTile } from "@/components/ui/StatTile";
 import { SalesByDayChart } from "@/components/whatsapp/SalesByDayChart";
 import { QuoteFunnelCard } from "@/components/whatsapp/OutcomeReport";
@@ -53,6 +55,8 @@ export default async function VendasWhatsappPage({
   searchParams: Promise<{ periodo?: string; vendedor?: string }>;
 }) {
   const session = await requireFeature("whatsapp_gestao");
+  // Antes das consultas: o que marcarem durante elas entra na próxima recarga.
+  const version = resultsVersion();
   const sp = await searchParams;
   const period = parseSalesPeriod(sp.periodo);
   const now = new Date();
@@ -95,6 +99,7 @@ export default async function VendasWhatsappPage({
 
   return (
     <div className="space-y-6">
+      <PageAutoRefresh version={version} />
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div>
           <h1 className="text-xl font-semibold text-ink-primary">Vendas pelo WhatsApp</h1>
